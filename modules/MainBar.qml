@@ -98,21 +98,24 @@ Scope {
                         Layout.fillHeight: true
                         Layout.leftMargin: Theme.ui.mainBarSubGroupPadX
                         Layout.rightMargin: Theme.ui.mainBarSubGroupPadX
-                        Workspaces { screen: root.screen }
+                        Workspaces { id: workspaces; screen: root.screen }
                     }
 
-                    Rectangle { Layout.preferredWidth: Theme.ui.mainBarHairWidth; Layout.fillHeight: true; color: Colors.hair }
+                    // The dock lists running windows the ribbon is not drawing; collapse it when there are none.
+                    Rectangle { visible: dock.apps.length > 0; Layout.preferredWidth: Theme.ui.mainBarHairWidth; Layout.fillHeight: true; color: Colors.hair }
 
                     RowLayout {
+                        visible: dock.apps.length > 0
                         spacing: 0
                         Layout.fillHeight: true
                         Layout.leftMargin: Theme.ui.mainBarSubGroupPadX
                         Layout.rightMargin: Theme.ui.mainBarSubGroupPadX
-                        Dock {}
+                        Dock { id: dock; ribbonWindowIds: workspaces.ribbonWindowIds }
                     }
                 }
 
                     Text {
+                        visible: Preferences.showBarMotto
                         anchors.centerIn: parent
                         text: "PER ASPERA AD ASTRA"
                         color: Colors.inkDimmer

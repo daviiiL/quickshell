@@ -71,6 +71,9 @@ Item {
                  urgentL: urgentL, urgentR: urgentR, viewX: viewX, start: r.start };
     }
 
+    // Window ids whose icon is drawn as a sliver right now; the Dock hides these.
+    readonly property var shownWindowIds: root.geom.slivers.map(s => String(s.column.windowId))
+
     // Mutated in place: reassigning the map would loop back into the geom binding.
     onGeomChanged: if (root.entry.wsId === root.wsId && root.viewWidth > 0) viewByWs[wsId] = { viewX: geom.viewX, start: geom.start }
 

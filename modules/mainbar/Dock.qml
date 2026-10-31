@@ -11,12 +11,20 @@ RowLayout {
 
     property var apps: []
 
+    // Window ids drawn on this screen's ColumnRibbon. Those windows are already
+    // reachable there, so the dock only lists running windows the ribbon hides.
+    property var ribbonWindowIds: []
+    onRibbonWindowIdsChanged: rebuildApps()
+
     function rebuildApps() {
+        const onRibbon = ({});
+        for (const id of (ribbonWindowIds || [])) onRibbon[String(id)] = true;
         const groups = ({});
         const order = [];
         for (let i = 0; i < winProbe.count; ++i) {
             const obj = winProbe.objectAt(i);
             if (!obj) continue;
+            if (onRibbon[String(obj.wid)]) continue;
             const appId = obj.appId || "";
             const key = appId || ("win-" + obj.wid);
             if (!groups[key]) {

@@ -18,6 +18,8 @@ Item {
     property var wsByIdx: ({})
     property var activeWs: null
 
+    readonly property var ribbonWindowIds: ribbon.shownWindowIds
+
     function rebuildIndex() {
         const m = ({});
         let active = null;
@@ -86,6 +88,7 @@ Item {
         }
 
         ColumnRibbon {
+            id: ribbon
             anchors.verticalCenter: parent.verticalCenter
             entry: NiriColumns.revision >= 0 && wsRow.activeWs !== null ? NiriColumns.workspace(wsRow.activeWs.id) : NiriColumns.emptyEntry
             wsId: wsRow.activeWs !== null ? String(wsRow.activeWs.id) : "none"

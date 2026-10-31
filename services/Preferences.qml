@@ -25,6 +25,9 @@ Singleton {
     property var idleAc: ({ lock: 300, screenOff: 360, suspend: 420 })
     property var idleBattery: ({ lock: 300, screenOff: 360, suspend: 420 })
     property bool showBatteryPercentInBar: true
+    // Centre-of-bar motto. No UI on purpose: flip it in ~/.cache/quickshell_preferences.json
+    // ("showBarMotto": true) or change the default here, then reload the shell.
+    property bool showBarMotto: false
 
     property string geminiModel: "gemini-2.5-flash"
     property real geminiTemperature: 1.0
@@ -178,6 +181,7 @@ Singleton {
         property string idleAcJson: "{}"
         property string idleBatteryJson: "{}"
         property bool showBatteryPercentInBar: true
+        property bool showBarMotto: false
 
         property string geminiApiKey: ""
         property string geminiModel: "gemini-2.5-flash"
@@ -231,6 +235,7 @@ Singleton {
             root.idleAc = root.normalizeIdleSet(root.parseJsonObject(defaultAdapter.idleAcJson));
             root.idleBattery = root.normalizeIdleSet(root.parseJsonObject(defaultAdapter.idleBatteryJson));
             root.showBatteryPercentInBar = defaultAdapter.showBatteryPercentInBar;
+            root.showBarMotto = defaultAdapter.showBarMotto;
 
             root.legacyGeminiApiKey = defaultAdapter.geminiApiKey || "";
             root.geminiModel = defaultAdapter.geminiModel || "gemini-2.5-flash";
@@ -283,9 +288,11 @@ Singleton {
             defaultAdapter.idleAcJson = JSON.stringify(root.defaultIdleSet);
             defaultAdapter.idleBatteryJson = JSON.stringify(root.defaultIdleSet);
             defaultAdapter.showBatteryPercentInBar = true;
+            defaultAdapter.showBarMotto = false;
             root.idleAc = Object.assign({}, root.defaultIdleSet);
             root.idleBattery = Object.assign({}, root.defaultIdleSet);
             root.showBatteryPercentInBar = true;
+            root.showBarMotto = false;
 
             root.isLoaded = true;
             prefFileView.writeAdapter();
