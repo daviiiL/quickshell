@@ -1,9 +1,11 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls as QQC
 import QtQuick.Layouts
 import qs.common
 import qs.services
+import qs.widgets
 
 ColumnLayout {
     id: root
@@ -135,6 +137,8 @@ ColumnLayout {
             spacing: 0
             model: root.networks
             boundsBehavior: Flickable.StopAtBounds
+
+            QQC.ScrollBar.vertical: StyledScrollBar {}
 
             property string expandedSsid: ""
 
