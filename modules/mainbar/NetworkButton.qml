@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import qs.common
 import qs.services
+import qs.widgets
 
 MainBarButton {
     id: root
@@ -19,11 +20,11 @@ MainBarButton {
     readonly property bool showScanDot:  notConnected
     readonly property color scanDotColor: (netOnline && Network.wifiScanning) ? Colors.busy : Colors.stale
 
-    readonly property string iconSource: {
-        if (isEthernet)                    return Icons.ethernet;
-        if (isWifiUp && strength > 66)     return Icons.wifi3;
-        if (isWifiUp && strength > 33)     return Icons.wifi2;
-        return Icons.wifi1;
+    readonly property string iconName: {
+        if (isEthernet)                    return "ethernet";
+        if (isWifiUp && strength > 66)     return "wifi-3";
+        if (isWifiUp && strength > 33)     return "wifi-2";
+        return "wifi-1";
     }
 
     readonly property string connectionLabel: {
@@ -76,22 +77,27 @@ MainBarButton {
     }
 
     Item {
+        id: wifiIcon
         Layout.preferredWidth:  Theme.ui.mainBarIconSize
         Layout.preferredHeight: Theme.ui.mainBarIconSize
 
-        Image {
+        readonly property bool noLink: !root.isEthernet && !root.isWifiUp
+        readonly property bool partial: noLink || root.iconName === "wifi-1" || root.iconName === "wifi-2"
+
+        TintedIcon {
             anchors.fill: parent
-            visible: !root.showScanDot
-            source: root.iconSource
-            sourceSize.width: Theme.ui.mainBarIconSize * 2
-            sourceSize.height: Theme.ui.mainBarIconSize * 2
-            smooth: true
-            opacity: {
-                if (root.hovered) return 1.0;
-                if (!root.isEthernet && !root.isWifiUp) return 0.30;
-                return 0.56;
-            }
-            Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.InOutQuad } }
+            visible: !root.showScanDot && wifiIcon.partial
+            name: "wifi-3"
+            color: wifiIcon.noLink && root.hovered ? Colors.inkDim : Colors.inkDimmer
+            Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
+        }
+
+        TintedIcon {
+            anchors.fill: parent
+            visible: !root.showScanDot && !wifiIcon.noLink
+            name: (root.iconName === "wifi-1" || root.iconName === "wifi-2") ? root.iconName + "-lit" : root.iconName
+            color: root.hovered ? Colors.fgSurface : Colors.inkDim
+            Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
         }
 
         LiveDot {
@@ -101,26 +107,25 @@ MainBarButton {
         }
     }
 
-    Text {
+    StyledText {
+        role: "bodyStrong"
+        tooltipWhenTruncated: false
         text: root.connectionLabel
         color: root.hovered ? Colors.fgSurface : Colors.inkDim
-        font.family: Theme.font.family.inter_medium
-        font.weight: Font.Medium
-        font.pixelSize: Theme.font.size.sm
         Layout.preferredWidth: 80
         horizontalAlignment: Text.AlignHCenter
-        elide: Text.ElideRight
     }
 
-    Text {
+    TextMetrics { id: pctMetrics; font: Theme.font.fonts.body; text: "100%" }
+
+    StyledText {
         readonly property bool showPct: root.isWifiUp && Network.active
+        role: "body"
+        tooltipWhenTruncated: false
         visible: showPct
         text: root.strength + "%"
         color: root.hovered ? Colors.fgSurface : Colors.inkDimmer
-        font.family: Theme.font.family.inter_regular
-        font.pixelSize: Theme.font.size.sm
-        font.letterSpacing: 0.2
-        Layout.preferredWidth: showPct ? 26 : 0
+        Layout.preferredWidth: showPct ? Math.max(26, Math.ceil(pctMetrics.advanceWidth)) : 0
         Layout.alignment: Qt.AlignVCenter
         horizontalAlignment: Text.AlignRight
         Behavior on color { ColorAnimation { duration: 150 } }

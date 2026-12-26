@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import qs.common
+import qs.widgets
 
 Rectangle {
     id: root
@@ -13,7 +14,7 @@ Rectangle {
     signal closeRequested()
 
     implicitHeight: 44
-    color: Colors.surfaceContainerLowest
+    color: Colors.raisedSide
 
     Rectangle {
         anchors.left: parent.left
@@ -35,34 +36,30 @@ Rectangle {
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 26
+            Layout.preferredHeight: Math.max(26, pathText.implicitHeight + 6)
             Layout.leftMargin: 6
             radius: 3
-            color: Colors.surfaceContainerLow
-            border.color: Colors.hair
+            color: Colors.well
+            border.color: Colors.line
             border.width: Theme.ui.mainBarHairWidth
 
-            Text {
+            StyledText {
+                id: pathText
                 anchors.fill: parent
                 anchors.leftMargin: 10
                 anchors.rightMargin: 10
-                verticalAlignment: Text.AlignVCenter
+                role: "body"
                 text: root.nav.display(root.homeDir)
                 color: Colors.fgSurface
-                font.family: Theme.font.family.inter
-                font.pixelSize: Theme.font.size.body
                 elide: Text.ElideLeft
             }
         }
 
-        Text {
+        StyledText {
             Layout.leftMargin: 6
+            role: "bodyStrong"
             text: "Wallpaper"
             color: Colors.inkDimmer
-            font.family: Theme.font.family.inter_medium
-            font.pixelSize: Theme.font.size.body
-            font.weight: Font.Medium
-            font.letterSpacing: Theme.font.tracking.none
         }
 
         NavButton {

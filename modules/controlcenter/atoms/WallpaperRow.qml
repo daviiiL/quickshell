@@ -23,28 +23,38 @@ Rectangle {
     }
 
     readonly property bool hot: mouseArea.containsMouse
-    readonly property int animMs: Theme.anim.durations.xs * 0.6
+    property real hotK: root.hot ? 1 : 0
+    Behavior on hotK { NumberAnimation { duration: Theme.anim.durations.xs * 0.6 } }
 
     Layout.fillWidth: true
-    implicitHeight: 64
+    implicitHeight: Math.max(70, row.implicitHeight + 14)
+    color: Qt.alpha(Colors.wellHot, root.hotK)
 
-    color: root.hot ? Qt.alpha(Colors.fgSurface, 0.03) : "transparent"
-    Behavior on color { ColorAnimation { duration: root.animMs } }
+    MouseArea {
+        id: mouseArea
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.activated()
+    }
 
     RowLayout {
-        anchors.fill: parent
+        id: row
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
         anchors.leftMargin: 14
         anchors.rightMargin: 14
         spacing: 12
 
         Rectangle {
-            Layout.preferredWidth: 72
-            Layout.preferredHeight: 44
+            Layout.preferredWidth: 86
+            Layout.preferredHeight: 50
             Layout.alignment: Qt.AlignVCenter
-            radius: Theme.ui.radius.sm
-            color: Colors.surfaceContainer
-            border.color: root.hot ? Colors.hairHot : Colors.hair
-            border.width: Theme.ui.mainBarHairWidth
+            radius: 3
+            color: Colors.raised
+            border.color: Colors.hairHot
+            border.width: 1
             clip: true
 
             Image {
@@ -55,7 +65,7 @@ Rectangle {
                 cache: true
                 smooth: true
                 fillMode: Image.PreserveAspectCrop
-                sourceSize.width: 160
+                sourceSize.width: 172
                 sourceSize.height: 100
                 opacity: status === Image.Ready ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Theme.anim.durations.xs } }
@@ -64,51 +74,28 @@ Rectangle {
 
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignVCenter
             spacing: 1
 
-            Text {
+            StyledText {
                 Layout.fillWidth: true
+                role: "bodyStrong"
                 text: root.fileName
-                color: Colors.fgSurface
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.body
-                font.weight: Font.Medium
                 elide: Text.ElideMiddle
             }
 
-            Text {
+            StyledText {
                 Layout.fillWidth: true
+                role: "caption"
                 text: root.folder
-                color: Colors.inkDimmer
-                font.family: Theme.font.family.inter
-                font.pixelSize: Theme.font.size.caption
                 elide: Text.ElideLeft
             }
         }
 
-        Text {
-            Layout.alignment: Qt.AlignVCenter
-            text: "Change"
-            color: root.hot ? Colors.fgSurface : Colors.inkDim
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.body
-            Behavior on color { ColorAnimation { duration: root.animMs } }
+        GhostButton {
+            text: "Change…"
+            onClicked: root.activated()
         }
-
-        MaterialSymbol {
-            Layout.alignment: Qt.AlignVCenter
-            icon: "chevron_right"
-            iconSize: 14
-            fontColor: Colors.inkFaint
-        }
-    }
-
-    MouseArea {
-        id: mouseArea
-        anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        onClicked: root.activated()
     }
 }

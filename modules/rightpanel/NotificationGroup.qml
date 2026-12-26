@@ -131,17 +131,15 @@ Item {
                 Layout.preferredHeight: 24
                 Layout.alignment: Qt.AlignTop
                 radius: 4
-                color: Colors.surfaceContainerHigh
-                border.color: Colors.hair
+                color: Colors.well
+                border.color: Colors.line
                 border.width: Theme.ui.mainBarHairWidth
 
-                Text {
+                StyledText {
+                    role: "bodyStrong"
                     anchors.centerIn: parent
                     text: (root.group.appName || "?").substring(0, 1).toUpperCase()
                     color: Colors.barAccent
-                    font.family: Theme.font.family.inter_medium
-                    font.pixelSize: Theme.font.size.body
-                    font.weight: Font.Medium
                 }
             }
 
@@ -153,58 +151,50 @@ Item {
                     spacing: 8
                     Layout.fillWidth: true
 
-                    Text {
+                    StyledText {
+                        role: "label"
+                        Layout.maximumWidth: implicitWidth
+                        Layout.fillWidth: true
                         text: root.group.appName || ""
                         color: Colors.fgSurface
-                        font.family: Theme.font.family.inter_medium
-                        font.pixelSize: Theme.font.size.caption
-                        font.letterSpacing: Theme.font.tracking.none
-                        font.weight: Font.Medium
                     }
 
                     Rectangle {
                         visible: root.count > 1 || root.hasUnread
-                        Layout.preferredHeight: 18
+                        Layout.preferredHeight: Math.max(18, countText.implicitHeight + 2)
                         implicitWidth: countText.implicitWidth + 10
                         radius: 2
                         color: "transparent"
                         border.color: Colors.hair
                         border.width: Theme.ui.mainBarHairWidth
 
-                        Text {
+                        StyledText {
                             id: countText
+                            role: "caption"
                             anchors.centerIn: parent
                             text: root.count + (root.hasUnread ? " new" : "")
                             color: Colors.inkDim
-                            font.family: Theme.font.family.inter_regular
-                            font.pixelSize: Theme.font.size.caption
-                            font.letterSpacing: 0.4
                         }
                     }
 
                     Item { Layout.fillWidth: true }
                 }
 
-                Text {
+                StyledText {
+                    role: "heading"
                     Layout.fillWidth: true
                     visible: root.latest !== null
                     text: (root.latest?.summary || "") +
                           (root.latest?.body ? (root.latest?.summary ? " — " : "") + root.latest.body : "")
                     color: Colors.fgSurface
-                    font.family: Theme.font.family.inter_regular
-                    font.pixelSize: Theme.font.size.bodyLarge
-                    elide: Text.ElideRight
-                    maximumLineCount: 1
                 }
             }
 
-                Text {
+                StyledText {
+                    role: "caption"
                     Layout.alignment: Qt.AlignTop
                     text: StringUtils.relativeTime(root.group.time)
                     color: Colors.inkDimmer
-                    font.family: Theme.font.family.inter_regular
-                    font.pixelSize: Theme.font.size.caption
-                    font.letterSpacing: 0.4
                 }
 
             IconImage {

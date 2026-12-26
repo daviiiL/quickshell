@@ -42,13 +42,10 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 12
 
-            Text {
+            StyledText {
+                role: "label"
                 text: "Password"
                 color: Colors.inkDimmer
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.caption
-                font.weight: Font.Medium
-                font.letterSpacing: Theme.font.tracking.none
                 Layout.alignment: Qt.AlignVCenter
             }
 
@@ -69,18 +66,15 @@ Rectangle {
                     color: Colors.fgSurface
                     selectionColor: Colors.hairHot
                     selectedTextColor: Colors.fgSurface
-                    font.family: Theme.font.family.inter_regular
-                    font.pixelSize: Theme.font.size.bodyLarge
-                    font.letterSpacing: 0.6
+                    font: Theme.font.fonts.body
                     clip: true
                     verticalAlignment: TextInput.AlignVCenter
 
-                    Text {
+                    StyledText {
                         anchors.fill: parent
-                        verticalAlignment: Text.AlignVCenter
+                        role: "body"
                         text: "enter password"
-                        color: Colors.inkFaint
-                        font: pwInput.font
+                        color: Colors.inkDimmer
                         visible: pwInput.text.length === 0 && !pwInput.activeFocus
                     }
 
@@ -94,20 +88,18 @@ Rectangle {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     height: 1
-                    color: pwInput.activeFocus ? Colors.hairHot : Colors.hair
+                    color: pwInput.activeFocus ? Colors.inkFaint : Colors.hair
                     Behavior on color { ColorAnimation { duration: Theme.anim.durations.xs } }
                 }
             }
         }
 
-        Text {
+        StyledText {
             visible: root.showError
             Layout.fillWidth: true
+            role: "caption"
             text: "Couldn't connect. Check the password."
             color: Colors.warning
-            font.family: Theme.font.family.inter_medium
-            font.pixelSize: Theme.font.size.caption
-            font.letterSpacing: Theme.font.tracking.none
         }
 
         RowLayout {
@@ -118,7 +110,7 @@ Rectangle {
 
             Rectangle {
                 id: cancelBtn
-                Layout.preferredHeight: 26
+                Layout.preferredHeight: Math.max(26, cancelLabel.implicitHeight + 6)
                 implicitWidth: cancelLabel.implicitWidth + 18
                 radius: 3
                 color: cancelMa.containsMouse ? Colors.surfaceContainerLow : "transparent"
@@ -127,14 +119,12 @@ Rectangle {
                 Behavior on color        { ColorAnimation { duration: Theme.anim.durations.xs } }
                 Behavior on border.color { ColorAnimation { duration: Theme.anim.durations.xs } }
 
-                Text {
+                StyledText {
                     id: cancelLabel
                     anchors.centerIn: parent
+                    role: "bodyStrong"
                     text: "Cancel"
                     color: cancelMa.containsMouse ? Colors.fgSurface : Colors.inkDim
-                    font.family: Theme.font.family.inter_medium
-                    font.pixelSize: Theme.font.size.body
-                    font.letterSpacing: Theme.font.tracking.none
                     Behavior on color { ColorAnimation { duration: Theme.anim.durations.xs } }
                 }
 
@@ -150,7 +140,7 @@ Rectangle {
             Rectangle {
                 id: connectBtn
                 readonly property bool disabledCombined: pwInput.text.length < 8 || root.busy
-                Layout.preferredHeight: 26
+                Layout.preferredHeight: Math.max(26, connectLabel.implicitHeight + 6)
                 implicitWidth: connectLabel.implicitWidth + 18
                 radius: 3
                 color: bma.containsMouse && !connectBtn.disabledCombined
@@ -161,26 +151,22 @@ Rectangle {
                                 : (bma.containsMouse && !connectBtn.disabledCombined
                                     ? Colors.hairHot : Colors.hair)
                 border.width: Theme.ui.mainBarHairWidth
-                opacity: connectBtn.disabledCombined && !root.busy ? 0.4 : 1.0
                 Behavior on color        { ColorAnimation { duration: Theme.anim.durations.xs } }
                 Behavior on border.color { ColorAnimation { duration: Theme.anim.durations.xs } }
-                Behavior on opacity      { NumberAnimation { duration: Theme.anim.durations.xs } }
 
                 function submit() {
                     root.submitted = true;
                     Network.connectToWifiNetworkWithPassword(root.ap, pwInput.text);
                 }
 
-                Text {
+                StyledText {
                     id: connectLabel
                     anchors.centerIn: parent
+                    role: "bodyStrong"
                     text: root.busy ? "Connecting…" : "Connect"
                     color: bma.containsMouse && !connectBtn.disabledCombined
                             ? Colors.fgSurface
-                            : Colors.inkDim
-                    font.family: Theme.font.family.inter_medium
-                    font.pixelSize: Theme.font.size.body
-                    font.letterSpacing: Theme.font.tracking.none
+                            : (connectBtn.disabledCombined && !root.busy ? Colors.inkDimmer : Colors.inkDim)
                     Behavior on color { ColorAnimation { duration: Theme.anim.durations.xs } }
                 }
 

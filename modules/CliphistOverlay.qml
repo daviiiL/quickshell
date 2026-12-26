@@ -7,6 +7,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import qs.common
 import qs.services
+import qs.widgets
 import qs.modules.cliphist
 
 Scope {
@@ -67,7 +68,7 @@ Scope {
 
             Rectangle {
                 anchors.fill: parent
-                color: "#00000059"
+                color: Qt.rgba(0, 0, 0, 0.60)
                 layer.enabled: true
                 layer.effect: MultiEffect {
                     blurEnabled: true
@@ -76,24 +77,21 @@ Scope {
                 }
             }
 
-            Rectangle {
+            PopupSurface {
                 id: card
 
                 width: 880
                 implicitHeight: Math.min(
                     cardColumn.implicitHeight,
                     Math.round(panel.height * 0.7)
-                )
+                ) + 2
 
                 anchors.top: parent.top
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.topMargin: Math.round(panel.height * 0.16)
 
-                color: Colors.panelBg
                 radius: Theme.ui.radius.md
-                border.width: 1
-                border.color: Colors.hair
-                clip: true
+                floating: true
 
                 scale: panel.visible ? 1 : 0.96
                 opacity: panel.visible ? 1 : 0
@@ -130,32 +128,26 @@ Scope {
                     }
                 }
 
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    width: 180
-                    height: 1
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: Colors.hairCatch }
-                        GradientStop { position: 1.0; color: "transparent" }
-                    }
-                }
-
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: false
                     acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                 }
 
-                CliphistContent {
-                    id: cardColumn
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    height: parent.height
+                Item {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    clip: true
 
-                    onCloseRequested: panel.closeCliphist()
+                    CliphistContent {
+                        id: cardColumn
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        height: parent.height
+
+                        onCloseRequested: panel.closeCliphist()
+                    }
                 }
             }
 

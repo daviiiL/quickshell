@@ -16,7 +16,7 @@ Rectangle {
 
     signal activated()
 
-    implicitHeight: 56
+    implicitHeight: Math.max(56, textColumn.implicitHeight + 16)
     color: (active || ma.containsMouse) ? Colors.surfaceContainerLow : "transparent"
     Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
 
@@ -48,7 +48,7 @@ Rectangle {
             Layout.preferredWidth: 28
             Layout.preferredHeight: 28
             radius: Theme.ui.radius.sm
-            color: Colors.surfaceContainerLowest
+            color: Colors.well
             border.width: Theme.ui.mainBarHairWidth
             border.color: root.active ? Colors.hairHot : Colors.hair
             Behavior on border.color { ColorAnimation { duration: 150 } }
@@ -56,7 +56,7 @@ Rectangle {
             MaterialSymbol {
                 anchors.centerIn: parent
                 icon: root.iconName
-                iconSize: 14
+                iconRole: "md"
                 fontColor: (root.active || ma.containsMouse) ? Colors.fgSurface : Colors.inkDim
                 colorAnimated: true
                 fill: root.active ? 1 : 0
@@ -64,28 +64,23 @@ Rectangle {
         }
 
         ColumnLayout {
+            id: textColumn
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             spacing: 2
 
-            Text {
+            StyledText {
                 Layout.fillWidth: true
+                role: "bodyStrong"
                 text: root.name
                 color: Colors.fgSurface
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.bodyLarge
-                font.weight: Font.Medium
-                font.letterSpacing: 0.2
             }
 
-            Text {
+            StyledText {
                 Layout.fillWidth: true
+                role: "caption"
                 text: root.description
                 color: Colors.inkDimmer
-                font.family: Theme.font.family.inter_regular
-                font.pixelSize: Theme.font.size.caption
-                font.letterSpacing: 0.4
-                wrapMode: Text.NoWrap
-                elide: Text.ElideRight
             }
         }
 
@@ -96,7 +91,7 @@ Rectangle {
             radius: 7
             color: "transparent"
             border.width: Theme.ui.mainBarHairWidth
-            border.color: root.active ? Colors.barAccent : Colors.hairHot
+            border.color: root.active ? Colors.barAccent : Colors.inkFaint
             Behavior on border.color { ColorAnimation { duration: 150 } }
 
             Rectangle {

@@ -3,31 +3,38 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.common
 import qs.services
+import qs.widgets
 
 Row {
     id: root
 
     readonly property int clockSize: Math.max(50, Math.min(72, Math.round((parent?.width ?? 1920) * 0.035)))
+    readonly property real k: root.clockSize / Theme.font.roles.display.px
+    readonly property int clockLineHeight: Math.round(Theme.font.roles.display.lineHeight * root.k)
+    readonly property real clockTracking: Math.round(Theme.font.roles.display.letterSpacing * root.k * 100) / 100
 
     spacing: 0
 
-    Text {
+    StyledText {
+        role: "display"
         text: DateTime.hrs
         color: Colors.fgSurface
-        font.family: Theme.font.family.inter_thin
-        font.weight: 200
-        font.italic: false
         font.pixelSize: root.clockSize
-        font.letterSpacing: -Math.round(root.clockSize * 0.035)
+        font.letterSpacing: root.clockTracking
+        lineHeight: root.clockLineHeight
         font.features: ({ "tnum": 1 })
+        tooltipWhenTruncated: false
     }
 
-    Text {
+    StyledText {
+        role: "display"
         text: ":"
         color: Colors.barAccent
-        font.family: Theme.font.family.inter_thin
-        font.weight: 200
         font.pixelSize: root.clockSize
+        font.letterSpacing: root.clockTracking
+        lineHeight: root.clockLineHeight
+        font.features: ({ "tnum": 1 })
+        tooltipWhenTruncated: false
 
         SequentialAnimation on opacity {
             loops: Animation.Infinite
@@ -36,14 +43,14 @@ Row {
         }
     }
 
-    Text {
+    StyledText {
+        role: "display"
         text: DateTime.mins
         color: Colors.fgSurface
-        font.family: Theme.font.family.inter_thin
-        font.weight: 200
-        font.italic: false
         font.pixelSize: root.clockSize
-        font.letterSpacing: -Math.round(root.clockSize * 0.035)
+        font.letterSpacing: root.clockTracking
+        lineHeight: root.clockLineHeight
         font.features: ({ "tnum": 1 })
+        tooltipWhenTruncated: false
     }
 }

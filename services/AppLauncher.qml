@@ -81,7 +81,7 @@ Singleton {
             entry.execute();
             return;
         }
-        const terminalCmd = Quickshell.env("TERMINAL") || "kitty";
+        const terminalCmd = Quickshell.env("TERMINAL") || "ghostty";
         Quickshell.execDetached(["bash", "-c", `${terminalCmd} -e '${StringUtils.shellSingleQuoteEscape(entry.command.join(" "))}'`]);
     }
 }

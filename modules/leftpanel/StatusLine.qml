@@ -4,11 +4,12 @@ import QtQuick
 import QtQuick.Layouts
 import qs.common
 import qs.services
+import qs.widgets
 
 Rectangle {
     id: root
 
-    implicitHeight: 40
+    implicitHeight: Math.max(40, Theme.font.roles.label.lineHeight + 18)
     color: "transparent"
 
     readonly property color stColor: {
@@ -73,13 +74,11 @@ Rectangle {
         anchors.rightMargin: 18
         spacing: 10
 
-        Text {
-            text: "GEMINI"
+        StyledText {
+            role: "label"
+            caps: true
+            text: "Gemini"
             color: Colors.fgSurface
-            font.family: Theme.font.family.inter_medium
-            font.pixelSize: Theme.font.size.xs
-            font.letterSpacing: 2.0
-            font.weight: Font.Medium
         }
 
         Rectangle {
@@ -90,32 +89,26 @@ Rectangle {
             color: root.stColor
         }
 
-        Text {
+        StyledText {
+            role: "caption"
+            caps: true
             text: root.stLabel
             color: Colors.inkDim
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.xs
-            font.letterSpacing: 1.6
-            font.capitalization: Font.AllUppercase
         }
 
-        Item {
+        StyledText {
             Layout.fillWidth: true
-        }
-
-        Text {
+            Layout.minimumWidth: 0
+            role: "caption"
+            horizontalAlignment: Text.AlignRight
             text: Preferences.geminiModel
-            color: Colors.inkFaint
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.xs
-            font.letterSpacing: 0.6
+            color: Colors.inkDimmer
         }
 
-        Text {
+        StyledText {
+            role: "caption"
             text: Gemini.ping > 0 ? Gemini.ping + " ms" : "—"
             color: Colors.inkDim
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.xs
         }
     }
 }

@@ -3,11 +3,14 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import qs.common
+import qs.widgets
 
 Item {
     id: root
 
     required property string label
+    property string sub: ""
+    property string icon: ""
     property bool checked: false
     property bool available: true
     property bool showSeparator: false
@@ -15,28 +18,45 @@ Item {
     signal toggled()
 
     Layout.fillWidth: true
-    implicitHeight: 44
-
-    opacity: root.available ? 1.0 : 0.45
+    implicitHeight: Math.max(50, row.implicitHeight + 14)
 
     RowLayout {
-        anchors.fill: parent
+        id: row
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
         anchors.leftMargin: 14
         anchors.rightMargin: 14
         spacing: 12
 
-        Text {
+        IconBadge {
+            visible: root.icon.length > 0
+            icon: root.icon
+            available: root.available
+        }
+
+        ColumnLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignVCenter
-            text: root.label
-            color: Colors.fgSurface
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.body
-            elide: Text.ElideRight
+            spacing: 1
+
+            StyledText {
+                Layout.fillWidth: true
+                role: "bodyStrong"
+                text: root.label
+                color: root.available ? Colors.fgSurface : Colors.inkDimmer
+            }
+
+            StyledText {
+                visible: root.sub.length > 0
+                Layout.fillWidth: true
+                role: "caption"
+                text: root.sub
+            }
         }
 
         SettingsSwitch {
-            Layout.alignment: Qt.AlignVCenter
             checked: root.checked
             available: root.available
             onToggled: root.toggled()
@@ -48,7 +68,7 @@ Item {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        height: Theme.ui.mainBarHairWidth
-        color: Colors.hair
+        height: 1
+        color: Colors.line
     }
 }

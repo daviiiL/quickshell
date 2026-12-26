@@ -27,7 +27,7 @@ ColumnLayout {
         to: 1
         valueLabel: Math.round(root.volume * 100) + "%"
 
-        iconSource: "../../assets/icons/volume.svg"
+        iconName: "volume"
 
         onMoved: v => {
             if (SystemAudio.ready && Pipewire.defaultAudioSink?.audio) {

@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import qs.common
+import qs.widgets
 
 RowLayout {
     id: root
@@ -30,25 +31,19 @@ RowLayout {
         border.color: Colors.hair
         border.width: Theme.ui.mainBarHairWidth
 
-        Text {
+        StyledText {
+            role: "bodyStrong"
             anchors.centerIn: parent
             text: root.initials
             color: Colors.barAccent
-            font.family: Theme.font.family.inter_medium
-            font.pixelSize: Theme.font.size.body
-            font.weight: Font.Medium
         }
     }
 
-    Text {
+    StyledText {
+        role: "title"
         Layout.alignment: Qt.AlignVCenter
+        Layout.fillWidth: true
         text: root.userName
         color: Colors.fgSurface
-        font.family: Theme.font.family.inter_medium
-        font.pixelSize: Theme.font.size.title
-        font.weight: Font.Medium
-        font.letterSpacing: 0.3
     }
-
-    Item { Layout.fillWidth: true }
 }

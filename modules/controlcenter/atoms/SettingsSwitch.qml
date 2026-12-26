@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Layouts
 import qs.common
 
 Rectangle {
@@ -11,39 +12,36 @@ Rectangle {
 
     signal toggled()
 
-    readonly property int animMs: Theme.anim.durations.xs * 0.6
-    readonly property int thumbSize: 14
-    readonly property int thumbInset: 2
+    property real onK: root.checked ? 1 : 0
+    Behavior on onK { NumberAnimation { duration: Theme.anim.durations.xs * 0.75; easing.type: Easing.OutCubic } }
 
-    implicitWidth: 32
-    implicitHeight: 18
+    implicitWidth: 34
+    implicitHeight: 20
+    Layout.preferredWidth: 34
+    Layout.preferredHeight: 20
+    Layout.minimumWidth: 34
+    Layout.alignment: Qt.AlignVCenter
     radius: height / 2
-    opacity: root.available ? 1.0 : 0.45
 
-    color: root.checked ? Colors.surfaceContainerHigh : Colors.surfaceContainer
-    border.color: root.checked ? Colors.hairHot : Colors.hair
-    border.width: Theme.ui.mainBarHairWidth
-
-    Behavior on color        { ColorAnimation { duration: root.animMs } }
-    Behavior on border.color { ColorAnimation { duration: root.animMs } }
-    Behavior on opacity      { NumberAnimation { duration: root.animMs } }
+    readonly property color onColor: root.available ? Colors.barAccent : Colors.inkFaint
+    color: Qt.tint(Colors.raised, Qt.alpha(root.onColor, root.onK))
+    border.width: 1
+    border.color: Qt.tint(root.available ? Colors.hairHot : Colors.line, Qt.alpha(root.onColor, root.onK))
 
     Rectangle {
-        width: root.thumbSize
-        height: root.thumbSize
-        radius: width / 2
+        width: 12
+        height: 12
+        radius: 6
         y: (root.height - height) / 2
-        x: root.checked ? root.width - width - root.thumbInset : root.thumbInset
-        color: root.checked ? Colors.barAccent : Colors.inkDim
-
-        Behavior on x     { NumberAnimation { duration: root.animMs * 1.2; easing.type: Easing.OutCubic } }
-        Behavior on color { ColorAnimation  { duration: root.animMs } }
+        x: 3 + root.onK * (root.width - width - 6)
+        color: root.checked ? Colors.raised : (root.available ? Colors.inkDimmer : Colors.inkFaint)
     }
 
     MouseArea {
         anchors.fill: parent
+        anchors.margins: -6
         hoverEnabled: root.available
         cursorShape: root.available ? Qt.PointingHandCursor : Qt.ArrowCursor
-        onClicked: { if (root.available) root.toggled() }
+        onClicked: if (root.available) root.toggled()
     }
 }

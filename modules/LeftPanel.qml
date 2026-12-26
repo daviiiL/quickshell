@@ -44,22 +44,35 @@ Scope {
                 left: true
             }
 
-            implicitWidth: Theme.ui.sidePanelWidth
+            readonly property int shadowRoom: 60
+            implicitWidth: Theme.ui.sidePanelWidth + shadowRoom
+            mask: Region { item: maskArea }
             exclusiveZone: 0
             visible: GlobalStates.leftPanelOpen || slideAnim.running
 
             color: "transparent"
 
-            Rectangle {
+            Item {
+                id: maskArea
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                width: Theme.ui.sidePanelWidth
+            }
+
+            PopupSurface {
                 id: panelSurface
-                anchors.fill: parent
-                color: Colors.panelBg
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                width: Theme.ui.sidePanelWidth
+                dockedEdge: "left"
                 focus: true
 
                 Keys.onEscapePressed: GlobalStates.leftPanelOpen = false
 
                 transform: Translate {
-                    x: GlobalStates.leftPanelOpen ? 0 : -Theme.ui.sidePanelWidth
+                    x: GlobalStates.leftPanelOpen ? 0 : -(Theme.ui.sidePanelWidth + root.shadowRoom)
 
                     Behavior on x {
                         NumberAnimation {
@@ -73,32 +86,7 @@ Scope {
 
                 GeminiChat {
                     anchors.fill: parent
-                }
-
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    height: Theme.ui.mainBarHairWidth
-                    color: Colors.hair
-                }
-                Rectangle {
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    width: 180
-                    height: Theme.ui.mainBarHairWidth
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: "transparent" }
-                        GradientStop { position: 1.0; color: Qt.alpha(Colors.barAccent, 0.55) }
-                    }
-                }
-                Rectangle {
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    width: Theme.ui.mainBarHairWidth
-                    color: Colors.hair
+                    anchors.rightMargin: 1
                 }
             }
         }

@@ -27,10 +27,10 @@ Rectangle {
         spacing: 10
 
         MaterialSymbol {
-            Layout.preferredWidth: 20
+            Layout.preferredWidth: Math.max(20, Theme.font.icons.lg)
             Layout.alignment: Qt.AlignVCenter
             icon: root.iconSymbol
-            iconSize: 16
+            iconRole: "lg"
             fontColor: Colors.fgSurface
         }
 
@@ -38,15 +38,11 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 2
 
-            Text {
+            StyledText {
                 Layout.fillWidth: true
+                role: "heading"
                 text: root.title
                 color: Colors.fgSurface
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.bodyLarge
-                font.weight: Font.Medium
-                font.letterSpacing: 0.2
-                elide: Text.ElideRight
             }
 
             RowLayout {
@@ -60,12 +56,12 @@ Rectangle {
                     color: Colors.live
                 }
 
-            Text {
+            StyledText {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                role: "caption"
                 text: root.meta
                 color: Colors.inkDimmer
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.caption
-                font.letterSpacing: Theme.font.tracking.none
             }
             }
         }
@@ -74,7 +70,7 @@ Rectangle {
             visible: ma.containsMouse
             Layout.alignment: Qt.AlignVCenter
             icon: "more_horiz"
-            iconSize: 14
+            iconRole: "md"
             fontColor: Colors.inkDim
         }
     }

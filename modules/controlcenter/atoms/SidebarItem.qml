@@ -12,76 +12,81 @@ Rectangle {
     required property string icon
     property string meta: ""
     property bool active: false
+    property int edgeInset: 10
 
     signal activated()
 
     readonly property bool hot: mouseArea.containsMouse
-    readonly property int animMs: Theme.anim.durations.xs * 0.6
+    property real hotK: root.hot ? 1 : 0
+    Behavior on hotK { NumberAnimation { duration: Theme.anim.durations.xs * 0.6 } }
 
     Layout.fillWidth: true
-    Layout.preferredHeight: 32
-
-    color: {
-        if (root.active) return Colors.surfaceContainerLow;
-        if (root.hot) return Qt.alpha(Colors.fgSurface, 0.025);
-        return "transparent";
-    }
-
-    Behavior on color { ColorAnimation { duration: root.animMs } }
+    implicitHeight: Math.max(34, row.implicitHeight + 10)
+    radius: Theme.ui.radius.sm
+    color: Qt.alpha(Colors.fgSurface, root.active ? 0.06 : 0.04 * root.hotK)
 
     Rectangle {
-        anchors.left: parent.left
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
+        visible: root.active
+        x: -root.edgeInset
+        y: 10
         width: 2
-        color: root.active ? Colors.barAccent : "transparent"
-        Behavior on color { ColorAnimation { duration: root.animMs } }
+        height: root.height - 20
+        topRightRadius: 1
+        bottomRightRadius: 1
+        color: Colors.barAccent
     }
 
     RowLayout {
-        anchors.fill: parent
-        anchors.leftMargin: 16
-        anchors.rightMargin: 14
-        spacing: 11
+        id: row
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.leftMargin: 10
+        anchors.rightMargin: 10
+        spacing: 10
 
         Rectangle {
-            Layout.preferredWidth: 18
-            Layout.preferredHeight: 18
+            Layout.preferredWidth: 24
+            Layout.preferredHeight: 24
+            Layout.alignment: Qt.AlignVCenter
             radius: 3
-            color: root.active ? Colors.surfaceContainerHigh : Colors.surfaceContainer
-            border.color: root.active ? Colors.hairHot : Colors.hair
-            border.width: Theme.ui.mainBarHairWidth
-            Behavior on color { ColorAnimation { duration: root.animMs } }
-            Behavior on border.color { ColorAnimation { duration: root.animMs } }
+            color: root.active ? Colors.wellOn : Colors.well
+            border.width: 1
+            border.color: root.active ? Colors.hairHot : Colors.line
 
             MaterialSymbol {
                 anchors.centerIn: parent
                 icon: root.icon
-                iconSize: 11
+                iconRole: "sm"
+                fill: root.active ? 1 : 0
                 fontColor: root.active ? Colors.fgSurface : Colors.inkDim
-                Behavior on color { ColorAnimation { duration: root.animMs } }
             }
         }
 
-        Text {
-            Layout.fillWidth: true
+        StyledText {
+            id: name
+            Layout.preferredWidth: implicitWidth
+            Layout.minimumWidth: 0
+            Layout.fillWidth: false
+            role: "bodyStrong"
             text: root.label
             color: (root.active || root.hot) ? Colors.fgSurface : Colors.inkDim
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.body
-            font.weight: root.active ? Font.Medium : Font.Normal
-            elide: Text.ElideRight
-            Behavior on color { ColorAnimation { duration: root.animMs } }
         }
 
-        Text {
+        StyledText {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.preferredWidth: 0
+            horizontalAlignment: Text.AlignRight
             visible: root.meta.length > 0
-            Layout.maximumWidth: 64
+            role: "caption"
             text: root.meta
-            color: Colors.inkDimmer
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.caption
-            elide: Text.ElideRight
+            font.features: { "tnum": 1 }
+        }
+
+        Item {
+            visible: root.meta.length === 0
+            Layout.fillWidth: true
         }
     }
 

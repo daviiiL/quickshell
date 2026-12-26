@@ -29,12 +29,11 @@ ColumnLayout {
             if (Brightness.available) Brightness.setBrightness(v);
         }
 
-        iconSource: {
+        iconName: {
             const frac = root.level / 100;
-            const base = "../../assets/icons/";
-            if (frac < 0.15) return base + "brightness-1.svg";
-            if (frac < 0.55) return base + "brightness-2.svg";
-            return base + "brightness-3.svg";
+            if (frac < 0.15) return "brightness-1";
+            if (frac < 0.55) return "brightness-2";
+            return "brightness-3";
         }
     }
 }

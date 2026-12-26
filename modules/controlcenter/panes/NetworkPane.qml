@@ -1,8 +1,10 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import qs.common
+import qs.widgets
 import qs.services
 import qs.modules.controlcenter.atoms
 
@@ -16,6 +18,7 @@ Flickable {
     contentHeight: column.implicitHeight + column.anchors.topMargin + column.anchors.bottomMargin
     boundsBehavior: Flickable.StopAtBounds
     clip: true
+    ScrollBar.vertical: PaneScrollBar {}
 
     function isKnown(ssid: string): bool {
         if (!ssid || !Network.knownNetworks) return false;
@@ -31,9 +34,27 @@ Flickable {
         if (root.isKnown(ap.ssid) || !ap.isSecure) Network.connectToWifiNetwork(ap);
     }
 
+    function band(ap: var): string {
+        const f = ap?.frequency ?? 0;
+        if (f >= 5925) return "6 GHz";
+        if (f >= 4900) return "5 GHz";
+        if (f > 0) return "2.4 GHz";
+        return "";
+    }
+
     function apMeta(ap: var): string {
         if (!ap) return "";
         const parts = [ap.security || "Open"];
+        if (root.isKnown(ap.ssid)) parts.push("saved");
+        return parts.join(" · ");
+    }
+
+    function activeMeta(ap: var): string {
+        if (!ap) return "";
+        const parts = ["Connected"];
+        const b = root.band(ap);
+        if (b) parts.push(b);
+        parts.push(ap.security || "Open");
         if (typeof ap.strength === "number") parts.push(`${ap.strength}%`);
         return parts.join(" · ");
     }
@@ -46,33 +67,33 @@ Flickable {
         anchors.leftMargin: 26
         anchors.rightMargin: 26
         anchors.topMargin: 22
-        anchors.bottomMargin: 24
+        anchors.bottomMargin: 26
         spacing: 0
-
-        GroupLabel { Layout.topMargin: 0; text: "Wi-Fi" }
 
         GroupBox {
             DeviceRow {
-                icon: "wifi"
+                icon: Network.wifiEnabled ? "wifi" : "wifi_off"
+                iconOn: Network.wifiEnabled && !!Network.active
                 name: {
                     if (!Network.wifiEnabled) return "Wi-Fi off";
                     const a = Network.active;
                     if (a && a.ssid) return a.ssid;
-                    return "Not connected";
+                    return Network.wifiConnecting ? "Connecting…" : "Not connected";
                 }
                 meta: {
-                    if (!Network.wifiEnabled) return "Toggle to enable";
-                    const a = Network.active;
-                    if (!a) return Network.wifiScanning ? "Scanning…" : "";
-                    return root.apMeta(a);
-                }
-                chipText: {
-                    if (!Network.wifiEnabled) return "";
+                    if (!Network.wifiEnabled) return "Turn on Wi-Fi to see networks";
                     if (Network.wifiConnecting) return "Connecting";
-                    if (Network.active) return "Connected";
-                    return "";
+                    const a = Network.active;
+                    if (!a) return Network.wifiScanning ? "Scanning…" : "Pick a network below";
+                    return root.activeMeta(a);
                 }
-                chipVariant: Network.wifiConnecting ? "default" : "live"
+                dot: {
+                    if (!Network.wifiEnabled) return "";
+                    if (Network.wifiConnecting) return "busy";
+                    return Network.active ? "live" : "";
+                }
+                actionText: Network.wifiEnabled && !!Network.active ? "Disconnect" : ""
+                onActionClicked: Network.disconnectWifiNetwork()
                 showSeparator: true
             }
 
@@ -94,6 +115,7 @@ Flickable {
 
                     GroupLabel {
                         text: Network.wifiScanning ? "Networks (scanning…)" : "Networks"
+                        busy: Network.wifiScanning
                     }
 
                     GroupBox {
@@ -111,13 +133,12 @@ Flickable {
                                 readonly property bool isOpen: !(modelData?.isSecure ?? true)
 
                                 icon: "wifi"
+                                iconOn: apRow.isActive
                                 name: modelData?.ssid || "Unknown"
-                                meta: root.apMeta(modelData)
+                                meta: apRow.isActive ? "Connected · " + root.apMeta(modelData) : root.apMeta(modelData)
+                                dot: apRow.isActive ? "live" : ""
                                 secure: !!modelData?.isSecure
-                                trailingText: (!apRow.isActive && typeof modelData?.strength === "number")
-                                    ? `${modelData.strength}` : ""
-                                chipText: apRow.isActive ? "Connected" : ""
-                                chipVariant: "live"
+                                signalStrength: typeof modelData?.strength === "number" ? modelData.strength : -1
                                 clickable: apRow.isActive || apRow.isKnown || apRow.isOpen
                                 showSeparator: index < networksRepeater.count - 1
                                 onActivated: root.tryConnect(modelData)
@@ -128,7 +149,8 @@ Flickable {
                             visible: Network.friendlyWifiNetworks.length === 0
                             icon: "search"
                             name: Network.wifiScanning ? "Scanning…" : "No networks found"
-                            meta: Network.wifiScanning ? "" : "Tap to refresh"
+                            nameColor: Colors.inkDim
+                            meta: Network.wifiScanning ? "" : "Click to scan again"
                             clickable: !Network.wifiScanning
                             onActivated: Network.rescanWifi()
                         }
@@ -142,12 +164,12 @@ Flickable {
         GroupBox {
             DeviceRow {
                 icon: "settings_ethernet"
-                name: Network.ethernetDevice || "Ethernet"
+                iconOn: Network.ethernetConnected
+                name: Network.ethernetDevice || "Wired"
                 meta: Network.ethernetConnected
                     ? (Network.ethernetSpeed ? `Connected · ${Network.ethernetSpeed}` : "Connected")
-                    : "Cable not connected"
-                chipText: Network.ethernetConnected ? "Connected" : "Idle"
-                chipVariant: Network.ethernetConnected ? "live" : "default"
+                    : "Cable unplugged"
+                dot: Network.ethernetConnected ? "live" : ""
             }
         }
     }

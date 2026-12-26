@@ -16,73 +16,74 @@ Rectangle {
 
     signal activated()
 
-    readonly property bool hot: mouseArea.containsMouse
-    readonly property int animMs: Theme.anim.durations.xs * 0.6
+    readonly property bool isOn: root.on && root.available
+    readonly property bool hot: root.available && mouseArea.containsMouse
 
-    implicitHeight: 100
+    property real hotK: root.hot ? 1 : 0
+    property real onK: root.isOn ? 1 : 0
+    Behavior on hotK { NumberAnimation { duration: Theme.anim.durations.xs * 0.6 } }
+    Behavior on onK { NumberAnimation { duration: Theme.anim.durations.xs * 0.6 } }
+
+    readonly property color ink: !root.available ? Colors.inkDimmer : (root.isOn ? Colors.fgSurface : Colors.inkDim)
+
+    implicitHeight: Math.max(96, col.implicitHeight + col.anchors.topMargin + col.anchors.bottomMargin)
     radius: Theme.ui.radius.sm
-    color: {
-        if (root.on) return Colors.surfaceContainerHigh;
-        if (root.available && root.hot) return Qt.alpha(Colors.fgSurface, 0.04);
-        return Colors.surfaceContainerLow;
-    }
-    border.color: root.on ? Colors.hairHot : Colors.hair
-    border.width: Theme.ui.mainBarHairWidth
-    opacity: root.available ? 1.0 : 0.45
-
-    Behavior on color { ColorAnimation { duration: root.animMs } }
-    Behavior on border.color { ColorAnimation { duration: root.animMs } }
-    Behavior on opacity { NumberAnimation { duration: root.animMs } }
+    color: root.available
+        ? Qt.tint(Qt.tint(Colors.well, Qt.alpha(Colors.wellHot, root.hotK)), Qt.alpha(Colors.wellOn, root.onK))
+        : "transparent"
+    border.width: 1
+    border.color: root.available
+        ? Qt.tint(Qt.tint(Colors.line, Qt.alpha(Colors.hairHot, root.hotK)), Qt.alpha(Colors.lineOn, root.onK))
+        : Colors.line
 
     ColumnLayout {
+        id: col
         anchors.fill: parent
         anchors.leftMargin: 14
         anchors.rightMargin: 14
-        anchors.topMargin: 14
-        anchors.bottomMargin: 18
-        spacing: 6
+        anchors.topMargin: 12
+        anchors.bottomMargin: 12
+        spacing: 0
 
         MaterialSymbol {
             icon: root.icon
-            iconSize: 16
-            fontColor: root.on ? Colors.fgSurface : Colors.inkDim
-            Behavior on color { ColorAnimation { duration: root.animMs } }
+            iconRole: "lg"
+            fill: root.isOn ? 1 : 0
+            fontColor: root.available ? root.ink : Colors.inkFaint
         }
 
-        Text {
+        StyledText {
             Layout.fillWidth: true
+            Layout.topMargin: 8
+            role: "bodyStrong"
             text: root.label
-            color: root.on ? Colors.fgSurface : Colors.inkDim
-            font.family: Theme.font.family.inter_medium
-            font.pixelSize: Theme.font.size.body
-            font.weight: Font.Medium
-            elide: Text.ElideRight
-            Behavior on color { ColorAnimation { duration: root.animMs } }
+            color: root.ink
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
         }
 
         Item { Layout.fillHeight: true }
 
-        Text {
+        StyledText {
             visible: root.sub.length > 0
-            text: root.sub
-            color: Colors.inkDimmer
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.caption
-            elide: Text.ElideRight
             Layout.fillWidth: true
+            Layout.topMargin: 4
+            role: "caption"
+            text: root.sub
+            color: root.isOn ? Colors.inkDim : Colors.inkDimmer
         }
     }
 
     Rectangle {
-        visible: root.on
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.leftMargin: 14
-        anchors.rightMargin: 14
-        anchors.bottomMargin: 10
-        height: 1
+        x: -1
+        y: 14
+        width: 2
+        height: root.height - 28
+        topRightRadius: 1
+        bottomRightRadius: 1
         color: Colors.barAccent
+        opacity: root.onK
+        visible: opacity > 0
     }
 
     MouseArea {
@@ -90,8 +91,6 @@ Rectangle {
         anchors.fill: parent
         hoverEnabled: root.available
         cursorShape: root.available ? Qt.PointingHandCursor : Qt.ArrowCursor
-        onClicked: {
-            if (root.available) root.activated();
-        }
+        onClicked: if (root.available) root.activated()
     }
 }

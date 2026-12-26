@@ -34,7 +34,7 @@ Rectangle {
             id: area
             wrapMode: TextArea.Wrap
             color: Colors.fgSurface
-            placeholderTextColor: Colors.inkFaint
+            placeholderTextColor: Colors.inkDimmer
             selectionColor: root.focusedBgColor
             selectedTextColor: Colors.fgSurface
             topPadding: Math.max(2, (root.baseHeight - fm.height) / 2)
@@ -43,10 +43,7 @@ Rectangle {
             rightPadding: 12
             background: null
 
-            font {
-                family: Theme.font.family.inter_thin
-                pixelSize: Theme.font.size.sm
-            }
+            font: Theme.font.fonts.body
 
             Keys.onPressed: event => {
                 if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {

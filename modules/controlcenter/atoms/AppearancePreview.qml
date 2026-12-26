@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import qs.common
 import qs.widgets
 
-Item {
+Rectangle {
     id: root
 
     required property bool dark
@@ -14,129 +14,105 @@ Item {
 
     signal clicked()
 
-    readonly property bool hot: hover.containsMouse
-    readonly property int animMs: Theme.anim.durations.xs * 0.6
+    readonly property bool hot: mouseArea.containsMouse && !root.selected
 
     readonly property var pal: root.dark ? ({
-        bg: "#141218", bar: "#0a0a0a", win: "#1d1b20",
-        hair: "#272727", ink: "#8f8f8f", accent: "#e3e3e3"
+        bg: "#0c0c0e", bar: "#0a0a0a", barLine: "#272727",
+        win: "#0e0e10", winLine: "#1c1c1f", panel: "#161619", panelLine: "#3a3a3a"
     }) : ({
-        bg: "#f5f2f7", bar: "#e4e0e9", win: "#eee9f0",
-        hair: "#d6d1dc", ink: "#5b5764", accent: "#1c1820"
+        bg: "#e4e0e9", bar: "#d4cfd9", barLine: "#d4cfd9",
+        win: "#f5f2f7", winLine: "#c5bfcc", panel: "#fbf9fc", panelLine: "#c5bfcc"
     })
 
-    implicitWidth: col.implicitWidth
-    implicitHeight: col.implicitHeight
+    Layout.fillWidth: true
+    implicitHeight: col.implicitHeight + 16
+    radius: Theme.ui.radius.sm
+    color: "transparent"
+    border.width: 1
+    border.color: root.selected ? Colors.lineOn : (root.hot ? Colors.hairHot : Colors.line)
 
     ColumnLayout {
         id: col
-        anchors.centerIn: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: 8
         spacing: 8
 
         Rectangle {
-            Layout.alignment: Qt.AlignHCenter
-            width: 138
-            height: 86
-            radius: Theme.ui.radius.md
+            Layout.fillWidth: true
+            Layout.preferredHeight: 82
+            radius: 3
+            color: root.pal.bg
             clip: true
 
-            border.color: root.selected ? Colors.barAccent : (root.hot ? Colors.hairHot : Colors.hair)
-            border.width: root.selected ? 2 : Theme.ui.mainBarHairWidth
-            scale: root.hot && !root.selected ? 1.03 : 1.0
-
-            Behavior on border.color { ColorAnimation { duration: root.animMs } }
-            Behavior on scale { NumberAnimation { duration: root.animMs; easing.type: Easing.OutCubic } }
-
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: root.dark ? Qt.lighter(root.pal.bg, 1.35) : Qt.darker(root.pal.bg, 1.04) }
-                GradientStop { position: 1.0; color: root.pal.bg }
-            }
-
             Rectangle {
-                id: bar
-                anchors { top: parent.top; left: parent.left; right: parent.right }
-                height: 14
+                width: parent.width
+                height: 10
                 color: root.pal.bar
-
-                Rectangle {
-                    anchors.bottom: parent.bottom
-                    width: parent.width
-                    height: 1
-                    color: root.pal.hair
-                }
-
-                Row {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 8
-                    spacing: 4
-                    Rectangle { width: 13; height: 3; radius: 1.5; color: root.pal.ink; anchors.verticalCenter: parent.verticalCenter }
-                    Rectangle { width: 8;  height: 3; radius: 1.5; color: root.pal.ink; anchors.verticalCenter: parent.verticalCenter }
-                }
-
-                Row {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.right: parent.right
-                    anchors.rightMargin: 8
-                    spacing: 4
-                    Rectangle { width: 10; height: 3; radius: 1.5; color: root.pal.ink; anchors.verticalCenter: parent.verticalCenter }
-                    Rectangle { width: 4;  height: 4; radius: 2;   color: root.pal.accent; anchors.verticalCenter: parent.verticalCenter }
-                }
+                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: root.pal.barLine }
             }
 
             Rectangle {
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.top: bar.bottom
-                anchors.topMargin: 12
-                width: 88
+                x: 10
+                y: 20
+                width: parent.width * 0.58
                 height: 46
-                radius: Theme.ui.radius.sm
+                radius: 3
                 color: root.pal.win
-                border.color: root.pal.hair
                 border.width: 1
-
-                Rectangle { x: 9; y: 8;  width: 24; height: 3; radius: 1.5; color: root.pal.accent; opacity: 0.9 }
-                Rectangle { x: 0; y: 17; width: parent.width; height: 1; color: root.pal.hair }
-                Rectangle { x: 9; y: 25; width: 52; height: 3; radius: 1.5; color: root.pal.ink; opacity: 0.85 }
-                Rectangle { x: 9; y: 33; width: 34; height: 3; radius: 1.5; color: root.pal.ink; opacity: 0.55 }
+                border.color: root.pal.winLine
             }
 
             Rectangle {
-                width: 18
-                height: 18
-                radius: 9
-                anchors.top: parent.top
-                anchors.right: parent.right
-                anchors.margins: 5
-                color: root.pal.accent
-                border.color: root.pal.bg
-                border.width: 1.5
-                visible: root.selected
-
-                MaterialSymbol {
-                    anchors.centerIn: parent
-                    icon: "check"
-                    iconSize: 12
-                    fontColor: root.pal.bg
-                }
+                x: parent.width - width - 10
+                y: 26
+                width: parent.width * 0.30
+                height: 48
+                radius: 3
+                color: root.pal.panel
+                border.width: 1
+                border.color: root.pal.panelLine
             }
         }
 
-        Text {
-            Layout.alignment: Qt.AlignHCenter
-            text: root.label
-            color: root.selected ? Colors.fgSurface : Colors.inkDim
-            font.family: Theme.font.family.inter_medium
-            font.pixelSize: Theme.font.size.body
-            font.weight: root.selected ? Font.Medium : Font.Normal
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Rectangle {
+                Layout.alignment: Qt.AlignVCenter
+                implicitWidth: 14
+                implicitHeight: 14
+                radius: 7
+                color: "transparent"
+                border.width: 1
+                border.color: Colors.lineOn
+
+                Rectangle {
+                    visible: root.selected
+                    anchors.centerIn: parent
+                    width: 6
+                    height: 6
+                    radius: 3
+                    color: Colors.fgSurface
+                }
+            }
+
+            StyledText {
+                Layout.fillWidth: true
+                role: "bodyStrong"
+                text: root.label
+                color: root.selected ? Colors.fgSurface : Colors.inkDim
+            }
         }
     }
 
     MouseArea {
-        id: hover
+        id: mouseArea
         anchors.fill: parent
         hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
+        cursorShape: root.selected ? Qt.ArrowCursor : Qt.PointingHandCursor
         onClicked: root.clicked()
     }
 }

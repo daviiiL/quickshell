@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import qs.common
+import qs.widgets
 
 PopupWindow {
     id: root
@@ -34,17 +35,14 @@ PopupWindow {
             id: body
             anchors.centerIn: parent
             spacing: Theme.ui.mainBarRibbonTipSpacing
-            Text {
+            StyledText {
+                role: "label"
                 text: root.title
-                font.family: Theme.font.family.inter_medium
-                font.weight: Font.Medium
-                font.pixelSize: Theme.font.size.caption
                 color: Colors.fgSurface
             }
-            Text {
+            StyledText {
+                role: "caption"
                 text: root.sub
-                font.family: Theme.font.family.inter
-                font.pixelSize: Theme.font.size.caption
                 color: Colors.inkDim
             }
         }

@@ -4,25 +4,15 @@ import QtQuick
 import QtQuick.Layouts
 import qs.common
 import qs.services
+import qs.widgets
 
 Rectangle {
     id: root
 
-    property bool syncing: false
-    readonly property bool hovered: mouseArea.containsMouse
-
-    signal activated()
-
     implicitWidth: row.implicitWidth
     implicitHeight: row.implicitHeight
     radius: Theme.ui.mainBarButtonRadius
-
-    color: root.hovered ? Colors.surfaceContainerLow : "transparent"
-    border.width: Theme.ui.mainBarHairWidth
-    border.color: root.hovered ? Colors.hair : "transparent"
-
-    Behavior on color        { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
-    Behavior on border.color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
+    color: "transparent"
 
     RowLayout {
         id: row
@@ -32,20 +22,15 @@ Rectangle {
         RowLayout {
             spacing: 0
 
-            Text {
+            StyledText {
+                role: "title"
                 text: DateTime.hrs
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.title
-                font.weight: Font.Medium
                 color: Colors.fgSurface
-                font.letterSpacing: 0.4
             }
 
-            Text {
+            StyledText {
+                role: "title"
                 text: ":"
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.title
-                font.weight: Font.Medium
                 color: Colors.barAccent
 
                 SequentialAnimation on opacity {
@@ -55,13 +40,10 @@ Rectangle {
                 }
             }
 
-            Text {
+            StyledText {
+                role: "title"
                 text: DateTime.mins
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.title
-                font.weight: Font.Medium
                 color: Colors.fgSurface
-                font.letterSpacing: 0.4
             }
         }
 
@@ -71,24 +53,13 @@ Rectangle {
             color: Colors.hair
         }
 
-        Text {
+        StyledText {
+            role: "body"
+            tooltipWhenTruncated: false
             text: DateTime.date
-            font.family: Theme.font.family.inter_medium
-            font.pixelSize: Theme.font.size.body
             color: Colors.inkDim
-            Layout.preferredWidth: 62
+            Layout.preferredWidth: Math.round(62 * Theme.font.rem / 14)
             horizontalAlignment: Text.AlignLeft
-        }
-    }
-
-    MouseArea {
-        id: mouseArea
-        anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        onClicked: {
-            if (!root.syncing)
-                root.activated();
         }
     }
 }

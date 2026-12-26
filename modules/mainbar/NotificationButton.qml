@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import qs.common
 import qs.services
+import qs.widgets
 
 MainBarButton {
     id: root
@@ -33,14 +34,11 @@ MainBarButton {
         Layout.preferredWidth:  Theme.ui.mainBarIconSize
         Layout.preferredHeight: Theme.ui.mainBarIconSize
 
-        Image {
+        TintedIcon {
             anchors.fill: parent
-            source: Icons.bell
-            sourceSize.width: Theme.ui.mainBarIconSize * 2
-            sourceSize.height: Theme.ui.mainBarIconSize * 2
-            smooth: true
-            opacity: root.hovered ? 1.0 : 0.56
-            Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.InOutQuad } }
+            name: "bell"
+            color: root.hovered ? Colors.fgSurface : Colors.inkDim
+            Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
         }
 
         Rectangle {
@@ -48,7 +46,7 @@ MainBarButton {
             visible: root.unread > 0
             readonly property string label: root.unread > 9 ? "9+" : String(root.unread)
 
-            height: 14
+            height: Math.max(14, badgeText.implicitHeight - 2)
             width: Math.max(height, badgeText.implicitWidth + 7)
             radius: height / 2
 
@@ -62,14 +60,12 @@ MainBarButton {
             border.width: 1
             border.color: Colors.barBg
 
-            Text {
+            StyledText {
                 id: badgeText
+                role: "label"
                 anchors.centerIn: parent
                 text: badge.label
                 color: Colors.barBg
-                font.family: Theme.font.family.inter_bold
-                font.weight: Font.Bold
-                font.pixelSize: Theme.font.size.caption
             }
         }
     }

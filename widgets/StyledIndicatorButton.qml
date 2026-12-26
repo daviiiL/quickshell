@@ -75,7 +75,7 @@ Rectangle {
         MaterialSymbol {
             Layout.alignment: Qt.AlignHCenter
             icon: root.buttonIcon
-            iconSize: Theme.font.size.md
+            iconRole: "lg"
             fontColor: root.checked ? root.activeTextColor : root.inactiveTextColor
 
             Behavior on fontColor {
@@ -86,12 +86,10 @@ Rectangle {
             }
         }
 
-        Text {
+        StyledText {
             Layout.alignment: Qt.AlignHCenter
-            font {
-                family: Theme.font.family.inter_thin
-                pixelSize: Theme.font.size.xs
-            }
+            Layout.maximumWidth: root.width
+            role: "caption"
             color: root.checked ? root.activeTextColor : root.inactiveTextColor
             text: root.buttonText
 

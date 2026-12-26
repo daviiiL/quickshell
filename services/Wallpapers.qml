@@ -9,8 +9,7 @@ import qs.services
 Singleton {
     id: root
 
-    readonly property string homeDir: Quickshell.env("HOME")
-    readonly property string scriptsDir: `${homeDir}/.config/quickshell/scripts`
+    readonly property string scriptsDir: Quickshell.shellPath("scripts")
     readonly property string wallpaperSwitchScriptPath: `${scriptsDir}/wallpaper/switch_wall.sh`
 
     function applyWithCurPreferences(path: string, isDarkMode: bool, scheme: string): void {

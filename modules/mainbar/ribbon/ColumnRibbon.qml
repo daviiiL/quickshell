@@ -85,7 +85,7 @@ Item {
     Shape {
         visible: root.geom.count === 0
         anchors.fill: parent
-        opacity: 0.18
+        opacity: 0.5
         ShapePath {
             strokeColor: Colors.barAccent
             strokeWidth: Theme.ui.mainBarHairWidth
@@ -165,7 +165,7 @@ Item {
         radius: width / 2
         anchors.verticalCenter: parent.verticalCenter
         color: lit ? Colors.live : Colors.barAccent
-        opacity: lit ? 1.0 : 0.14
+        opacity: lit ? 1.0 : 0.5
         border.width: ring ? Theme.ui.mainBarHairWidth : 0
         border.color: Colors.barAccent
         Behavior on color   { ColorAnimation  { duration: Theme.anim.durations.xs } }

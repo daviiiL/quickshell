@@ -9,6 +9,7 @@ TextField {
     property color unfocusedBgColor: Colors.surfaceContainerLow
     property color focusedTextColor: Colors.fgSurface
     property color unfocusedTextColor: Colors.fgSurface
+    placeholderTextColor: Colors.inkDimmer
 
     padding: 8
     leftPadding: 12
@@ -25,10 +26,7 @@ TextField {
 
     color: root.activeFocus ? root.focusedTextColor : root.unfocusedTextColor
 
-    font {
-        family: Theme.font.family.inter_thin
-        pixelSize: Theme.font.size.sm
-    }
+    font: Theme.font.fonts.body
 
     selectionColor: root.focusedBgColor
     selectedTextColor: root.focusedTextColor

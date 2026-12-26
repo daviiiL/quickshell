@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import qs.common
+import qs.widgets
 
 Item {
     id: root
@@ -28,25 +29,20 @@ Item {
             Layout.bottomMargin: 8
             spacing: 12
 
-            Text {
+            StyledText {
                 Layout.alignment: Qt.AlignVCenter
+                role: "label"
                 text: root.name
                 color: Colors.inkDimmer
-                font.family: Theme.font.family.inter
-                font.pixelSize: Theme.font.size.caption
-                font.weight: Font.Medium
-                font.letterSpacing: Theme.font.tracking.none
             }
 
             Item { Layout.fillWidth: true }
 
-            Text {
+            StyledText {
                 Layout.alignment: Qt.AlignVCenter
+                role: "caption"
                 text: root.rows.length
                 color: Colors.inkDim
-                font.family: Theme.font.family.inter
-                font.pixelSize: Theme.font.size.caption
-                font.letterSpacing: 0.1
             }
         }
 

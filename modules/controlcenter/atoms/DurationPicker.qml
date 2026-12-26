@@ -11,7 +11,6 @@ DevicePicker {
     signal picked(int seconds)
 
     enabled: available
-    opacity: available ? 1 : 0.45
 
     readonly property var durations: [0, 60, 120, 300, 600, 900, 1800, 3600]
 

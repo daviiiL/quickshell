@@ -16,20 +16,18 @@ Rectangle {
     readonly property bool hot: root.enabled && mouseArea.containsMouse
     readonly property int animMs: Theme.anim.durations.xs * 0.6
 
-    implicitWidth: 26
-    implicitHeight: 26
+    implicitWidth: Math.max(26, Theme.font.icons.lg + 4)
+    implicitHeight: Math.max(26, Theme.font.icons.lg + 4)
     radius: 3
     color: root.hot ? Colors.surfaceContainerLow : "transparent"
-    opacity: root.enabled ? 1.0 : 0.35
 
     Behavior on color { ColorAnimation { duration: root.animMs } }
-    Behavior on opacity { NumberAnimation { duration: root.animMs } }
 
     MaterialSymbol {
         anchors.centerIn: parent
         icon: root.icon
-        iconSize: 16
-        fontColor: root.hot ? Colors.fgSurface : Colors.inkDim
+        iconRole: "lg"
+        fontColor: !root.enabled ? Colors.inkFaint : (root.hot ? Colors.fgSurface : Colors.inkDim)
         Behavior on color { ColorAnimation { duration: root.animMs } }
     }
 

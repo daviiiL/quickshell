@@ -29,16 +29,13 @@ Item {
             Layout.fillWidth: true
             Layout.preferredHeight: 36
 
-            Text {
+            StyledText {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.left: parent.left
                 anchors.leftMargin: 14
+                role: "label"
                 text: "Power profile"
                 color: Colors.inkDimmer
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.caption
-                font.weight: Font.Medium
-                font.letterSpacing: Theme.font.tracking.none
             }
         }
 
@@ -75,11 +72,11 @@ Item {
         Item {
             visible: Power.isLaptopBattery
             Layout.fillWidth: true
-            Layout.preferredHeight: 32
+            Layout.preferredHeight: Math.max(32, Theme.font.roles.body.lineHeight + 10)
 
             Rectangle {
                 anchors.fill: parent
-                color: Colors.surfaceContainerLowest
+                color: Colors.raisedSide
             }
 
             RowLayout {
@@ -92,18 +89,16 @@ Item {
 
                 MaterialSymbol {
                     icon: "battery_full"
-                    iconSize: 11
+                    iconRole: "sm"
                     fontColor: Colors.inkDim
                 }
 
-                Text {
+                StyledText {
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    role: "body"
                     text: Math.round(Power.percentage * 100) + "% · " + Power.batteryStatusText
                     color: Colors.inkDim
-                    font.family: Theme.font.family.inter_regular
-                    font.pixelSize: Theme.font.size.body
-                    font.letterSpacing: 0.2
-                    elide: Text.ElideRight
                 }
             }
         }

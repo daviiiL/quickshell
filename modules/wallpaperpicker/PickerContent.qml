@@ -7,6 +7,7 @@ import Quickshell.Io
 import Qt.labs.folderlistmodel
 import qs.common
 import qs.services
+import qs.widgets
 
 ColumnLayout {
     id: root
@@ -126,21 +127,17 @@ ColumnLayout {
             spacing: 6
             visible: nav.current.length > 0 && folderModel.status !== FolderListModel.Loading && folderModel.count === 0
 
-            Text {
+            StyledText {
                 anchors.horizontalCenter: parent.horizontalCenter
+                role: "bodyStrong"
                 text: "No images here"
                 color: Colors.inkDim
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.body
-                font.weight: Font.Medium
             }
-            Text {
+            StyledText {
                 anchors.horizontalCenter: parent.horizontalCenter
+                role: "caption"
                 text: "JPG, PNG and WEBP files show up in this view"
-                color: Colors.inkFaint
-                font.family: Theme.font.family.inter
-                font.pixelSize: Theme.font.size.caption
-                font.letterSpacing: 0.3
+                color: Colors.inkDimmer
             }
         }
     }

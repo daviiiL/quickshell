@@ -9,21 +9,21 @@ Rectangle {
 
     Layout.fillWidth: true
 
-    color: Colors.surfaceContainerLow
+    color: Colors.well
     radius: Theme.ui.radius.sm
-    border.color: Colors.hair
-    border.width: Theme.ui.mainBarHairWidth
+    border.color: Colors.line
+    border.width: 1
     clip: true
 
-    implicitHeight: column.implicitHeight
+    implicitHeight: column.implicitHeight + 2
 
     default property alias content: column.data
 
     ColumnLayout {
         id: column
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
+        x: 1
+        y: 1
+        width: root.width - 2
         spacing: 0
     }
 }

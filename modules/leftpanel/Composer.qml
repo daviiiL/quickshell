@@ -12,7 +12,7 @@ Rectangle {
     readonly property bool canSend: Gemini.state === "idle" || Gemini.state === "thinking" || Gemini.state === "responding"
 
     implicitHeight: content.implicitHeight + 26
-    color: Colors.surfaceContainerLowest
+    color: Colors.raisedSide
 
     Rectangle {
         anchors.top: parent.top
@@ -68,16 +68,15 @@ Rectangle {
             Layout.preferredHeight: 38
             Layout.alignment: Qt.AlignBottom
             radius: Theme.ui.radius.md
-            color: Colors.surfaceContainer
+            color: Colors.well
             border.width: Theme.ui.mainBarHairWidth
             border.color: sendArea.containsMouse && root.canSend ? Colors.primary : Colors.hair
-            opacity: root.canSend ? 1 : 0.4
 
             MaterialSymbol {
                 anchors.centerIn: parent
                 icon: "arrow_forward"
-                iconSize: 18
-                fontColor: sendArea.containsMouse && root.canSend ? Colors.primary : Colors.inkDim
+                iconRole: "xl"
+                fontColor: !root.canSend ? Colors.inkFaint : (sendArea.containsMouse ? Colors.primary : Colors.inkDim)
             }
 
             MouseArea {

@@ -7,6 +7,7 @@ Text {
     id: root
     property real fill: 0
     property int grad: 0
+    property string iconRole: "xl"
     property int iconSize
     required property string icon
     required property color fontColor
@@ -28,8 +29,18 @@ Text {
         "wght": root.fontInfo.weight
     }
     text: root.icon
-    font.pointSize: root.iconSize || 20
+    font.pixelSize: root.iconSize
+        ? Math.round(root.iconSize * 4 / 3)
+        : (Theme.font.icons[root.iconRole] ?? Theme.font.icons.xl)
     color: fontColor
+
+    property bool _completed: false
+    onIconRoleChanged: if (_completed) checkIconRole()
+    Component.onCompleted: { _completed = true; checkIconRole(); }
+    function checkIconRole(): void {
+        if (Theme.font.icons[iconRole] === undefined)
+            console.warn("[MaterialSymbol] unknown iconRole", iconRole);
+    }
 
     Behavior on color {
         enabled: root.colorAnimated

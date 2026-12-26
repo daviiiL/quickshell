@@ -3,28 +3,13 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.common
 import qs.services
+import qs.widgets
 
 Item {
     id: root
 
     implicitHeight: column.implicitHeight
     implicitWidth: 560
-
-    property bool cooldown: false
-    property int cooldownRemaining: 0
-
-    Timer {
-        id: cooldownTimer
-        interval: 1000
-        repeat: true
-        onTriggered: {
-            root.cooldownRemaining--;
-            if (root.cooldownRemaining <= 0) {
-                root.cooldown = false;
-                cooldownTimer.stop();
-            }
-        }
-    }
 
     Rectangle {
         id: accent
@@ -42,27 +27,29 @@ Item {
         anchors.leftMargin: 10
         spacing: 8
 
-        Text {
+        StyledText {
             id: label
-            text: root.cooldown
-                    ? ("RETRY IN " + root.cooldownRemaining)
+            width: parent.width
+            role: "body"
+            caps: true
+            text: Authentication.coolingDown
+                    ? ("INCORRECT · RETRY IN " + Authentication.cooldownRemaining)
                     : (Authentication.showFailure ? "INCORRECT" : "PASSWORD")
-            font.pixelSize: Theme.font.size.md
-            font.letterSpacing: 2.5
-            font.family: Theme.font.family.inter_regular
-            color: (root.cooldown || Authentication.showFailure)
-                      ? Colors.fgError
+            color: (Authentication.coolingDown || Authentication.showFailure)
+                      ? Colors.error
                       : Colors.inkDimmer
         }
 
         Rectangle {
             id: field
             width: parent.width
-            height: 46
+            height: Math.max(46, Theme.font.roles.heading.lineHeight + 24)
             radius: Theme.ui.radius.sm
             border.width: 1
             border.color: Colors.hairHot
             color: Colors.surfaceContainerLow
+            opacity: input.readOnly ? 0.65 : 1
+            Behavior on opacity { NumberAnimation { duration: 150 } }
 
             transform: Translate { id: shake; x: 0 }
 
@@ -73,11 +60,11 @@ Item {
                 rightPadding: 14
                 verticalAlignment: TextInput.AlignVCenter
                 echoMode: TextInput.Password
+                readOnly: Authentication.unlockInProgress || Authentication.coolingDown
                 color: Colors.fgSurface
                 selectionColor: Colors.barAccent
                 selectedTextColor: Colors.surfaceContainerLowest
-                font.pixelSize: Theme.font.size.lg
-                font.family: Theme.font.family.inter_regular
+                font: Theme.font.fonts.heading
 
                 text: Authentication.currentPassword
                 onTextChanged: {
@@ -85,14 +72,8 @@ Item {
                         Authentication.currentPassword = text;
                 }
 
-                Keys.onReturnPressed: {
-                    if (input.text.length > 0 && !Authentication.unlockInProgress && !root.cooldown)
-                        Authentication.tryUnlock();
-                }
-                Keys.onEnterPressed: {
-                    if (input.text.length > 0 && !Authentication.unlockInProgress && !root.cooldown)
-                        Authentication.tryUnlock();
-                }
+                Keys.onReturnPressed: Authentication.tryUnlock()
+                Keys.onEnterPressed: Authentication.tryUnlock()
                 Keys.onEscapePressed: Authentication.reset()
 
                 Component.onCompleted: input.forceActiveFocus()
@@ -109,9 +90,6 @@ Item {
 
         function onFailed(): void {
             failAnim.restart();
-            root.cooldown = true;
-            root.cooldownRemaining = 5;
-            cooldownTimer.restart();
             input.forceActiveFocus();
         }
 
@@ -134,13 +112,13 @@ Item {
         }
 
         SequentialAnimation {
-            ColorAnimation { target: accent; property: "color"; to: Colors.fgError; duration: 80 }
+            ColorAnimation { target: accent; property: "color"; to: Colors.error; duration: 80 }
             PauseAnimation { duration: 200 }
             ColorAnimation { target: accent; property: "color"; to: Colors.barAccent; duration: 300 }
         }
 
         SequentialAnimation {
-            ColorAnimation { target: field; property: "border.color"; to: Colors.fgError; duration: 80 }
+            ColorAnimation { target: field; property: "border.color"; to: Colors.error; duration: 80 }
             PauseAnimation { duration: 200 }
             ColorAnimation { target: field; property: "border.color"; to: Colors.hairHot; duration: 300 }
         }

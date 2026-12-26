@@ -30,13 +30,10 @@ ColumnLayout {
         Layout.bottomMargin: 10
         spacing: 10
 
-            Text {
+            StyledText {
+                role: "label"
                 text: "Wi-Fi"
                 color: Colors.inkDimmer
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.caption
-                font.weight: Font.Medium
-                font.letterSpacing: Theme.font.tracking.none
             }
 
         Rectangle {
@@ -53,13 +50,11 @@ ColumnLayout {
             }
         }
 
-        Text {
+        StyledText {
+            role: "caption"
             visible: root.wifiOn && root.scanning
             text: "Scanning"
             color: Colors.inkDim
-            font.family: Theme.font.family.inter_medium
-            font.pixelSize: Theme.font.size.caption
-            font.letterSpacing: Theme.font.tracking.none
         }
 
         Rectangle {
@@ -70,13 +65,11 @@ ColumnLayout {
             color: Colors.inkFaint
         }
 
-        Text {
+        StyledText {
+            role: "caption"
             visible: !root.wifiOn
             text: "Off"
             color: Colors.inkDim
-            font.family: Theme.font.family.inter_medium
-            font.pixelSize: Theme.font.size.caption
-            font.letterSpacing: Theme.font.tracking.none
         }
 
         Item { Layout.fillWidth: true }
@@ -105,13 +98,11 @@ ColumnLayout {
             anchors.fill: parent
             visible: !root.wifiOn
 
-            Text {
+            StyledText {
+                role: "body"
                 anchors.centerIn: parent
                 text: "Turn on to scan for networks"
                 color: Colors.inkDimmer
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.body
-                font.letterSpacing: Theme.font.tracking.none
             }
         }
 
@@ -119,13 +110,11 @@ ColumnLayout {
             anchors.fill: parent
             visible: root.wifiOn && root.networks.length === 0
 
-            Text {
+            StyledText {
+                role: "body"
                 anchors.centerIn: parent
                 text: root.scanning ? "Scanning…" : "No networks"
-                color: Colors.inkFaint
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.body
-                font.letterSpacing: Theme.font.tracking.none
+                color: Colors.inkDimmer
             }
         }
 

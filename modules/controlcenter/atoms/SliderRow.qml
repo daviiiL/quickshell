@@ -14,120 +14,101 @@ Item {
     property string sub: ""
     property real value: 0
     property bool available: true
-    property real trackWidth: 220
     property bool showSeparator: false
+    property int labelWidth: Math.round(130 * Theme.font.rem / 14)
 
     signal moved(real v)
 
     Layout.fillWidth: true
-    implicitHeight: 44
+    implicitHeight: Math.max(50, row.implicitHeight + 14)
 
     readonly property real progress: Math.max(0, Math.min(1, root.value))
     property string valueText: Math.round(root.progress * 100) + "%"
-    readonly property bool hot: drag.containsMouse || drag.pressed
-
-    opacity: root.available ? 1.0 : 0.45
-    Behavior on opacity { NumberAnimation { duration: Theme.anim.durations.xs * 0.6 } }
 
     RowLayout {
-        anchors.fill: parent
+        id: row
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
         anchors.leftMargin: 14
         anchors.rightMargin: 14
         spacing: 12
 
-        Rectangle {
-            Layout.preferredWidth: 26
-            Layout.preferredHeight: 26
-            Layout.alignment: Qt.AlignVCenter
-            radius: 3
-            color: Colors.surfaceContainer
-            border.color: Colors.hair
-            border.width: Theme.ui.mainBarHairWidth
-
-            Image {
-                id: appIcon
-                anchors.centerIn: parent
-                width: 18
-                height: 18
-                sourceSize.width: 18
-                sourceSize.height: 18
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-                source: root.iconImage
-                visible: root.iconImage != "" && status === Image.Ready
-            }
-
-            MaterialSymbol {
-                anchors.centerIn: parent
-                visible: !appIcon.visible
-                icon: root.iconSymbol
-                iconSize: 13
-                fontColor: Colors.inkDim
-            }
+        IconBadge {
+            icon: root.iconSymbol
+            image: root.iconImage
+            available: root.available
         }
 
         ColumnLayout {
-            Layout.fillWidth: true
+            Layout.preferredWidth: root.labelWidth
+            Layout.maximumWidth: root.labelWidth
+            Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignVCenter
             spacing: 1
 
-            Text {
+            StyledText {
                 Layout.fillWidth: true
-            text: root.label
-            color: Colors.fgSurface
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.body
-            elide: Text.ElideRight
-        }
+                role: "bodyStrong"
+                text: root.label
+                color: root.available ? Colors.fgSurface : Colors.inkDimmer
+            }
 
-        Text {
-            visible: root.sub.length > 0
-            Layout.fillWidth: true
-            text: root.sub
-            color: Colors.inkDimmer
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.caption
-            elide: Text.ElideRight
-        }
+            StyledText {
+                visible: root.sub.length > 0
+                Layout.fillWidth: true
+                role: "caption"
+                text: root.sub
+            }
         }
 
         Item {
             id: track
-            Layout.preferredWidth: root.trackWidth
-            Layout.preferredHeight: 14
+            Layout.fillWidth: true
+            Layout.minimumWidth: 60
+            Layout.preferredHeight: 18
             Layout.alignment: Qt.AlignVCenter
 
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.left: parent.left
-                anchors.right: parent.right
-                height: 4
-                radius: 2
-                color: Colors.surfaceContainer
+                width: parent.width
+                height: 3
+                radius: 1.5
+                color: Colors.line
+                opacity: root.available ? 1 : 0.5
             }
 
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.left: parent.left
-                width: root.progress * parent.width
-                height: 4
-                radius: 2
-                color: Colors.barAccent
+                width: knob.x + knob.width / 2
+                height: 3
+                radius: 1.5
+                color: root.available ? Colors.barAccent : Colors.inkFaint
             }
 
             Rectangle {
-                width: 12
-                height: 12
-                radius: 6
-                color: Colors.fgSurface
+                id: knob
+                width: 18
+                height: 18
+                radius: 9
                 anchors.verticalCenter: parent.verticalCenter
-                x: root.progress * (parent.width - width)
-                visible: root.hot
+                x: root.progress * (parent.width - 12) - 3
+                color: Colors.well
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 12
+                    height: 12
+                    radius: 6
+                    color: root.available ? Colors.fgSurface : Colors.inkFaint
+                }
             }
 
             MouseArea {
                 id: drag
                 anchors.fill: parent
+                anchors.topMargin: -8
+                anchors.bottomMargin: -8
                 hoverEnabled: root.available
                 acceptedButtons: Qt.LeftButton
                 cursorShape: root.available ? Qt.PointingHandCursor : Qt.ArrowCursor
@@ -136,14 +117,14 @@ Item {
             }
         }
 
-        Text {
-            Layout.preferredWidth: 32
+        StyledText {
+            Layout.preferredWidth: Math.max(Math.round(38 * Theme.font.rem / 14), implicitWidth)
             Layout.alignment: Qt.AlignVCenter
             horizontalAlignment: Text.AlignRight
+            role: "caption"
             text: root.valueText
-            color: Colors.inkDim
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.body
+            color: root.available ? Colors.inkDim : Colors.inkDimmer
+            font.features: { "tnum": 1 }
         }
     }
 
@@ -152,12 +133,12 @@ Item {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        height: Theme.ui.mainBarHairWidth
-        color: Colors.hair
+        height: 1
+        color: Colors.line
     }
 
     function commit(x: real): void {
-        const t = Math.max(0, Math.min(1, x / track.width));
+        const t = Math.max(0, Math.min(1, (x - 6) / (track.width - 12)));
         root.moved(t);
     }
 }

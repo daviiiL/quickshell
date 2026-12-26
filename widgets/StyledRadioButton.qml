@@ -58,8 +58,9 @@ Item {
         }
     }
 
-    Text {
+    StyledText {
         id: label
+        role: "body"
 
         anchors {
             top: root.top
@@ -72,11 +73,6 @@ Item {
 
         text: root.text
         visible: root.text.length > 0
-
-        font {
-            family: Theme.font.family.inter_regular
-            pixelSize: Theme.font.size.lg
-        }
 
         color: root.textColor
     }

@@ -8,7 +8,7 @@ Rectangle {
     id: root
     property string icon: ""
     property string text: ""
-    property var iconSize: null
+    property string iconRole: "lg"
     property bool highlighted: false
     property bool clickable: true
     signal clicked
@@ -153,7 +153,7 @@ Rectangle {
         MaterialSymbol {
             Layout.alignment: Qt.AlignHCenter
             icon: root.icon
-            iconSize: root.iconSize || Theme.font.size.md
+            iconRole: root.iconRole
             fontColor: {
                 if (!root.clickable)
                     return root.disabledTextColor;
@@ -172,12 +172,10 @@ Rectangle {
             }
         }
 
-        Text {
+        StyledText {
             Layout.alignment: Qt.AlignHCenter
-            font {
-                family: Theme.font.family.inter_thin
-                pixelSize: Theme.font.size.xs
-            }
+            Layout.maximumWidth: root.width
+            role: "caption"
             color: {
                 if (!root.clickable)
                     return root.disabledTextColor;

@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import qs.common
 import qs.services
@@ -16,6 +17,7 @@ Flickable {
     contentHeight: column.implicitHeight + column.anchors.topMargin + column.anchors.bottomMargin
     boundsBehavior: Flickable.StopAtBounds
     clip: true
+    ScrollBar.vertical: PaneScrollBar {}
 
     ColumnLayout {
         id: column
@@ -25,7 +27,7 @@ Flickable {
         anchors.leftMargin: 26
         anchors.rightMargin: 26
         anchors.topMargin: 22
-        anchors.bottomMargin: 24
+        anchors.bottomMargin: 26
         spacing: 0
 
         GridLayout {
@@ -36,6 +38,8 @@ Flickable {
 
             QuickTile {
                 Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredWidth: 1
                 icon: "wifi"
                 label: "Wi-Fi"
                 sub: {
@@ -48,6 +52,8 @@ Flickable {
 
             QuickTile {
                 Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredWidth: 1
                 icon: "bluetooth"
                 label: "Bluetooth"
                 sub: {
@@ -63,6 +69,8 @@ Flickable {
 
             QuickTile {
                 Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredWidth: 1
                 icon: "flight"
                 label: "Airplane"
                 sub: "Unavailable"
@@ -71,6 +79,8 @@ Flickable {
 
             QuickTile {
                 Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredWidth: 1
                 icon: "do_not_disturb_on"
                 label: "Do not disturb"
                 sub: Notifications.silent ? "Silent" : "Off"
@@ -80,6 +90,8 @@ Flickable {
 
             QuickTile {
                 Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredWidth: 1
                 icon: "dark_mode"
                 label: "Dark mode"
                 sub: GlobalStates.darkMode ? "On" : "Off"
@@ -89,6 +101,8 @@ Flickable {
 
             QuickTile {
                 Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredWidth: 1
                 icon: "wb_twilight"
                 label: "Night light"
                 sub: "Unavailable"
@@ -97,6 +111,8 @@ Flickable {
 
             QuickTile {
                 Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredWidth: 1
                 icon: "center_focus_strong"
                 label: "Focused"
                 sub: Preferences.focusedMode ? "Bar hidden" : "Off"
@@ -106,6 +122,8 @@ Flickable {
 
             QuickTile {
                 Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredWidth: 1
                 icon: "coffee"
                 label: "Caffeine"
                 sub: GlobalStates.caffeinated ? "Idle paused" : "Off"
@@ -118,7 +136,7 @@ Flickable {
 
         GroupBox {
             SliderRow {
-                iconSymbol: "brightness_6"
+                iconSymbol: "brightness_medium"
                 label: "Display"
                 value: Brightness.brightness / 100
                 available: Brightness.available
@@ -140,10 +158,12 @@ Flickable {
 
         GroupLabel { text: "Session" }
 
-        RowLayout {
+        GridLayout {
             id: sessionStrip
             Layout.fillWidth: true
-            spacing: 8
+            columns: Theme.font.rem > 15 ? 3 : 6
+            rowSpacing: 8
+            columnSpacing: 8
 
             function closeAnd(action): void {
                 GlobalStates.closeControlCenter();
@@ -151,7 +171,7 @@ Flickable {
             }
 
             SessionStripButton { label: "Lock";      icon: "lock";               onActivated: sessionStrip.closeAnd(SessionActions.lock) }
-            SessionStripButton { label: "Suspend";   icon: "dark_mode";          onActivated: sessionStrip.closeAnd(SessionActions.suspend) }
+            SessionStripButton { label: "Suspend";   icon: "bedtime";            onActivated: sessionStrip.closeAnd(SessionActions.suspend) }
             SessionStripButton { label: "Hibernate"; icon: "schedule";           onActivated: sessionStrip.closeAnd(SessionActions.hibernate) }
             SessionStripButton { label: "Log out";   icon: "logout";             confirm: true; onActivated: sessionStrip.closeAnd(SessionActions.logout) }
             SessionStripButton { label: "Restart";   icon: "restart_alt";        confirm: true; danger: true; onActivated: sessionStrip.closeAnd(SessionActions.reboot) }

@@ -3,7 +3,10 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import qs.common
+import qs.services
+import qs.widgets
 import qs.modules.controlcenter.atoms
 
 Rectangle {
@@ -17,69 +20,113 @@ Rectangle {
     readonly property string userName: Quickshell.env("USER") || "user"
     readonly property string initial: root.userName.substring(0, 1).toUpperCase()
 
+    property string fileHost: ""
+    readonly property string hostName: (Quickshell.env("HOSTNAME") || "").trim() || root.fileHost || "nixos"
+
+    FileView {
+        path: "/etc/hostname"
+        onLoaded: root.fileHost = text().trim()
+    }
+
+    function metaFor(name: string): string {
+        switch (name) {
+        case "network":
+            if (Network.active?.ssid) return Network.active.ssid;
+            if (Network.ethernetConnected) return "Wired";
+            return "";
+        case "bluetooth":
+            if (!SystemBluetooth.available || !SystemBluetooth.enabled) return "";
+            return SystemBluetooth.activeDeviceCount > 0 ? String(SystemBluetooth.activeDeviceCount) : "";
+        case "sound":
+            if (!SystemAudio.ready) return "";
+            return SystemAudio.muted ? "Muted" : Math.round(SystemAudio.volume * 100) + "%";
+        case "power":
+            return Power.isLaptopBattery ? Math.round(Power.percentage * 100) + "%" : "";
+        default:
+            return "";
+        }
+    }
+
+    function sectionLabel(section: string): string {
+        const s = String(section ?? "");
+        return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+    }
+
     Component.onCompleted: console.log("[ControlCenter.sidebar] loaded")
     Component.onDestruction: console.log("[ControlCenter.sidebar] unloaded")
 
     implicitWidth: 224
-    color: Colors.surfaceContainerLowest
+    Layout.preferredWidth: 224
+    color: Colors.raisedSide
+    bottomLeftRadius: Theme.ui.radius.md - 1
 
     Rectangle {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: Theme.ui.mainBarHairWidth
-        color: Colors.hair
+        width: 1
+        color: Colors.line
     }
 
     ColumnLayout {
         anchors.fill: parent
+        anchors.leftMargin: 10
+        anchors.rightMargin: 11
+        anchors.topMargin: 12
+        anchors.bottomMargin: 12
         spacing: 0
 
         RowLayout {
             Layout.fillWidth: true
-            Layout.leftMargin: 14
-            Layout.rightMargin: 14
-            Layout.topMargin: 14
-            Layout.bottomMargin: 12
+            Layout.leftMargin: 6
+            Layout.rightMargin: 6
+            Layout.topMargin: 4
+            Layout.bottomMargin: 14
             spacing: 10
 
             Rectangle {
                 Layout.preferredWidth: 30
                 Layout.preferredHeight: 30
+                Layout.alignment: Qt.AlignVCenter
                 radius: 15
-                color: Colors.surfaceContainerHigh
+                color: Colors.wellOn
                 border.color: Colors.hairHot
-                border.width: Theme.ui.mainBarHairWidth
+                border.width: 1
 
-                Text {
+                StyledText {
                     anchors.centerIn: parent
+                    role: "bodyStrong"
                     text: root.initial
-                    color: Colors.fgSurface
-                    font.family: Theme.font.family.inter_medium
-                    font.pixelSize: Theme.font.size.body
-                    font.weight: Font.Medium
+                    tooltipWhenTruncated: false
                 }
             }
 
-            Text {
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 Layout.alignment: Qt.AlignVCenter
-                text: root.userName
-                color: Colors.fgSurface
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.body
-                font.weight: Font.Medium
-            }
+                spacing: 0
 
-            Item { Layout.fillWidth: true }
+                StyledText {
+                    Layout.fillWidth: true
+                    role: "bodyStrong"
+                    text: root.userName
+                }
+
+                StyledText {
+                    Layout.fillWidth: true
+                    role: "caption"
+                    text: root.hostName + " · niri"
+                }
+            }
         }
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: Theme.ui.mainBarHairWidth
-            color: Colors.hair
+            Layout.preferredHeight: 1
+            Layout.bottomMargin: 10
+            color: Colors.line
         }
-
-        Item { Layout.preferredHeight: 6 }
 
         Repeater {
             model: root.panes
@@ -96,21 +143,20 @@ Rectangle {
                 Layout.fillWidth: true
                 spacing: 0
 
-                Rectangle {
+                StyledText {
                     visible: itemColumn.isFirstInSection && itemColumn.index > 0
                     Layout.fillWidth: true
-                    Layout.leftMargin: 14
-                    Layout.rightMargin: 14
-                    Layout.topMargin: 8
-                    Layout.bottomMargin: 8
-                    Layout.preferredHeight: Theme.ui.mainBarHairWidth
-                    color: Colors.hair
+                    Layout.leftMargin: 10
+                    Layout.topMargin: 14
+                    Layout.bottomMargin: 6
+                    role: "label"
+                    text: root.sectionLabel(itemColumn.modelData.section)
                 }
 
                 SidebarItem {
                     label: itemColumn.modelData.label
                     icon: itemColumn.modelData.icon
-                    meta: itemColumn.modelData.meta || ""
+                    meta: root.metaFor(itemColumn.modelData.name)
                     active: itemColumn.modelData.name === root.currentPane
                     onActivated: root.paneSelected(itemColumn.modelData.name)
                 }
@@ -118,5 +164,18 @@ Rectangle {
         }
 
         Item { Layout.fillHeight: true }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 10
+            Layout.rightMargin: 10
+            spacing: 6
+
+            Keycap { text: "Esc" }
+            StyledText { role: "caption"; text: "close" }
+            Keycap { text: "Tab" }
+            StyledText { role: "caption"; text: "next" }
+            Item { Layout.fillWidth: true }
+        }
     }
 }

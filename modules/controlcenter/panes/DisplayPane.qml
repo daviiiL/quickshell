@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import qs.common
@@ -17,6 +18,7 @@ Flickable {
     contentHeight: column.implicitHeight + column.anchors.topMargin + column.anchors.bottomMargin
     boundsBehavior: Flickable.StopAtBounds
     clip: true
+    ScrollBar.vertical: PaneScrollBar {}
 
     readonly property var paneScreen: QsWindow.window?.screen ?? null
     onPaneScreenChanged: if (paneScreen) console.log("[ControlCenter.display] screen " + paneScreen.name + " / " + paneScreen.model)
@@ -44,7 +46,7 @@ Flickable {
         anchors.leftMargin: 26
         anchors.rightMargin: 26
         anchors.topMargin: 22
-        anchors.bottomMargin: 24
+        anchors.bottomMargin: 26
         spacing: 0
 
         GroupLabel { Layout.topMargin: 0; text: root.screenLabel }
@@ -78,13 +80,11 @@ Flickable {
         GroupBox {
             RowLayout {
                 Layout.fillWidth: true
-                Layout.topMargin: 30
-                Layout.bottomMargin: 16
-                spacing: 28
-
-                Item { Layout.fillWidth: true }
+                Layout.margins: 14
+                spacing: 12
 
                 AppearancePreview {
+                    Layout.preferredWidth: 1
                     dark: false
                     label: "Light"
                     selected: !GlobalStates.darkMode
@@ -92,13 +92,12 @@ Flickable {
                 }
 
                 AppearancePreview {
+                    Layout.preferredWidth: 1
                     dark: true
                     label: "Dark"
                     selected: GlobalStates.darkMode
                     onClicked: { if (!selected) GlobalStates.toggleDarkMode() }
                 }
-
-                Item { Layout.fillWidth: true }
             }
         }
 

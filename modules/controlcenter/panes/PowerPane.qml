@@ -1,8 +1,10 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import qs.common
+import qs.widgets
 import qs.services
 import qs.modules.controlcenter.atoms
 
@@ -18,11 +20,12 @@ Flickable {
     contentHeight: column.implicitHeight + column.anchors.topMargin + column.anchors.bottomMargin
     boundsBehavior: Flickable.StopAtBounds
     clip: true
+    ScrollBar.vertical: PaneScrollBar {}
 
     readonly property var profileOptions: [
-        { id: "PowerSaver",  label: "Saver" },
-        { id: "Balanced",    label: "Balanced" },
-        { id: "Performance", label: "Performance" }
+        { id: "PowerSaver",  label: "Saver",       icon: "eco" },
+        { id: "Balanced",    label: "Balanced",    icon: "balance" },
+        { id: "Performance", label: "Performance", icon: "speed" }
     ]
 
     component TimerGroup: GroupBox {
@@ -35,6 +38,7 @@ Flickable {
         ToggleRow {
             visible: group.leading
             label: "Caffeine"
+            sub: GlobalStates.caffeinated ? "Idle timers paused" : "Pauses the timers below"
             checked: GlobalStates.caffeinated
             showSeparator: true
             onToggled: GlobalStates.toggleCaffeine()
@@ -70,7 +74,7 @@ Flickable {
         anchors.leftMargin: 26
         anchors.rightMargin: 26
         anchors.topMargin: 22
-        anchors.bottomMargin: 24
+        anchors.bottomMargin: 26
         spacing: 0
 
         BatteryCard {
@@ -78,7 +82,7 @@ Flickable {
         }
 
         GroupLabel {
-            Layout.topMargin: root.laptop ? 18 : 0
+            Layout.topMargin: root.laptop ? 20 : 0
             text: "Power profile"
         }
 
@@ -86,27 +90,41 @@ Flickable {
             Item {
                 visible: Power.profilesAvailable || Power.profilesProbing
                 Layout.fillWidth: true
-                implicitHeight: 44
-                opacity: Power.profilesProbing ? 0.45 : 1
+                implicitHeight: Math.max(50, modeRow.implicitHeight + 14)
 
                 RowLayout {
-                    anchors.fill: parent
+                    id: modeRow
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
                     anchors.leftMargin: 14
                     anchors.rightMargin: 14
                     spacing: 12
 
-                    Text {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        text: "Mode"
-                        color: Colors.fgSurface
-                        font.family: Theme.font.family.inter
-                        font.pixelSize: Theme.font.size.body
+                        Layout.minimumWidth: 0
+                        spacing: 1
+
+                        StyledText {
+                            Layout.fillWidth: true
+                            role: "bodyStrong"
+                            text: "Mode"
+                            color: Power.profilesProbing ? Colors.inkDimmer : Colors.fgSurface
+                        }
+
+                        StyledText {
+                            Layout.fillWidth: true
+                            role: "caption"
+                            text: Power.profilesProbing ? "Checking power-profiles-daemon…" : "power-profiles-daemon"
+                        }
                     }
 
                     SegmentedControl {
-                        Layout.alignment: Qt.AlignVCenter
+                        minWidth: 340
                         options: root.profileOptions
                         current: Power.currentProfile
+                        available: Power.profilesAvailable && !Power.profilesProbing
                         onSelected: id => Power.setPowerProfile(id)
                     }
                 }
@@ -146,26 +164,28 @@ Flickable {
 
             Item {
                 Layout.fillWidth: true
-                implicitHeight: 44
+                implicitHeight: Math.max(50, healthRow.implicitHeight + 14)
 
                 RowLayout {
-                    anchors.fill: parent
+                    id: healthRow
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
                     anchors.leftMargin: 14
                     anchors.rightMargin: 14
+                    spacing: 12
 
-                    Text {
+                    StyledText {
                         Layout.fillWidth: true
+                        role: "bodyStrong"
                         text: "Maximum capacity"
-                        color: Colors.fgSurface
-                        font.family: Theme.font.family.inter
-                        font.pixelSize: Theme.font.size.body
                     }
 
-                    Text {
+                    StyledText {
+                        role: "caption"
                         text: Math.round(Power.healthPercentage * 100) + "%"
-                        color: Colors.inkDim
-                        font.family: Theme.font.family.inter
-                        font.pixelSize: Theme.font.size.body
+                        color: Colors.fgSurface
+                        font.features: { "tnum": 1 }
                     }
                 }
             }

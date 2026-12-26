@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import qs.common
 import qs.services
+import qs.widgets
 
 MainBarButton {
     id: root
@@ -26,30 +27,28 @@ MainBarButton {
         }
     }
 
-    Image {
+    TintedIcon {
         Layout.preferredWidth:  Theme.ui.mainBarIconSize
         Layout.preferredHeight: Theme.ui.mainBarIconSize
-        source: {
-            if (!root.ready) return Icons.volume;
-            if (root.volume <= 0) return Icons.volumeMuted;
-            if (root.volume < 0.34) return Icons.volumeLow;
-            if (root.volume < 0.67) return Icons.volumeMedium;
-            return Icons.volume;
+        name: {
+            if (!root.ready) return "volume";
+            if (root.volume <= 0) return "volume-muted";
+            if (root.volume < 0.34) return "volume-low";
+            if (root.volume < 0.67) return "volume-medium";
+            return "volume";
         }
-        sourceSize.width: Theme.ui.mainBarIconSize * 2
-        sourceSize.height: Theme.ui.mainBarIconSize * 2
-        smooth: true
-        opacity: root.hovered ? 1.0 : 0.56
-        Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.InOutQuad } }
+        color: root.hovered ? Colors.fgSurface : Colors.inkDim
+        Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
     }
 
-    Text {
+    TextMetrics { id: pctMetrics; font: Theme.font.fonts.bodyStrong; text: "000%" }
+
+    StyledText {
+        role: "bodyStrong"
+        tooltipWhenTruncated: false
         text: root.ready ? (Math.round(root.volume * 100) + "%") : "—"
         color: root.hovered ? Colors.fgSurface : Colors.inkDim
-        font.family: Theme.font.family.inter_medium
-        font.weight: Font.Medium
-        font.pixelSize: Theme.font.size.sm
-        Layout.preferredWidth: 40
+        Layout.preferredWidth: Math.max(40, Math.ceil(pctMetrics.advanceWidth))
         horizontalAlignment: Text.AlignRight
     }
 }

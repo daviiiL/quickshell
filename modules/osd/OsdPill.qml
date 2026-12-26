@@ -4,8 +4,9 @@ import QtQuick
 import QtQuick.Layouts
 import qs.common
 import qs.services
+import qs.widgets
 
-Rectangle {
+PopupSurface {
     id: root
 
     required property string channel
@@ -20,35 +21,24 @@ Rectangle {
     readonly property bool isOverdrive: isVolume && !muted && rawValue > 1.0
     readonly property bool isMuted: isVolume && muted
 
-    readonly property string iconSource: {
+    readonly property string iconName: {
         if (isVolume) {
-            if (muted || rawValue <= 0) return Icons.volumeMuted;
-            if (rawValue < 0.34) return Icons.volumeLow;
-            if (rawValue < 0.67) return Icons.volumeMedium;
-            return Icons.volume;
+            if (muted || rawValue <= 0) return "volume-muted";
+            if (rawValue < 0.34) return "volume-low";
+            if (rawValue < 0.67) return "volume-medium";
+            return "volume";
         }
-        if (rawValue < 0.15) return Icons.brightness1;
-        if (rawValue < 0.55) return Icons.brightness2;
-        return Icons.brightness3;
+        if (rawValue < 0.15) return "brightness-1";
+        if (rawValue < 0.55) return "brightness-2";
+        return "brightness-3";
     }
 
     readonly property string percentLabel: Math.round(rawValue * 100) + "%"
 
     implicitWidth: 220
     implicitHeight: 36
-    color: Colors.panelBg
-    radius: 4
-    border.width: 1
-    border.color: Colors.hair
-
-    Rectangle {
-        z: -1
-        anchors.fill: parent
-        anchors.topMargin: 6
-        radius: parent.radius
-        color: "#000000"
-        opacity: 0.55
-    }
+    radius: Theme.ui.radius.sm
+    compact: true
 
     RowLayout {
         anchors.fill: parent
@@ -56,15 +46,12 @@ Rectangle {
         anchors.rightMargin: 12
         spacing: 10
 
-        Image {
+        TintedIcon {
             Layout.preferredWidth: 16
             Layout.preferredHeight: 16
             Layout.alignment: Qt.AlignVCenter
-            source: root.iconSource
-            sourceSize.width: 32
-            sourceSize.height: 32
-            smooth: true
-            opacity: root.isMuted ? 0.55 : 0.9
+            name: root.iconName
+            color: root.isMuted ? Colors.inkDimmer : Colors.fgSurface
         }
 
         Item {
@@ -76,7 +63,7 @@ Rectangle {
             Rectangle {
                 anchors.fill: parent
                 radius: 1
-                color: Colors.hair
+                color: Colors.line
             }
 
             Rectangle {
@@ -86,8 +73,7 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 width: parent.width * root.barValue
                 radius: 1
-                color: Colors.barAccent
-                opacity: root.isMuted ? 0.35 : 1.0
+                color: root.isMuted ? Colors.inkDimmer : Colors.barAccent
             }
 
             Rectangle {
@@ -108,21 +94,19 @@ Rectangle {
             }
         }
 
-         Text {
-             Layout.preferredWidth: 40
-             Layout.alignment: Qt.AlignVCenter
-             horizontalAlignment: Text.AlignRight
-             text: root.percentLabel
-             font.family: Theme.font.family.inter_medium
-             font.pixelSize: Theme.font.size.sm
-             font.weight: Font.Medium
-             font.letterSpacing: 0.2
-             color: {
-                 if (root.isMuted) return Colors.inkDimmer;
-                 if (root.isOverdrive) return Colors.warning;
-                 return Colors.inkDim;
-             }
-             opacity: root.isMuted ? 0.55 : 1.0
-         }
+        TextMetrics { id: pctMetrics; font: Theme.font.fonts.bodyStrong; text: "000%" }
+
+        StyledText {
+            role: "bodyStrong"
+            Layout.preferredWidth: Math.max(40, Math.ceil(pctMetrics.advanceWidth))
+            Layout.alignment: Qt.AlignVCenter
+            horizontalAlignment: Text.AlignRight
+            text: root.percentLabel
+            color: {
+                if (root.isMuted) return Colors.inkDimmer;
+                if (root.isOverdrive) return Colors.warning;
+                return Colors.inkDim;
+            }
+        }
     }
 }

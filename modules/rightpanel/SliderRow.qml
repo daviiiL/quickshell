@@ -3,11 +3,12 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import qs.common
+import qs.widgets
 
 RowLayout {
     id: root
 
-    property string iconSource: ""
+    property string iconName: ""
     property real value: 0
     property real from: 0
     property real to: 1
@@ -26,16 +27,13 @@ RowLayout {
     Layout.rightMargin: 14
     spacing: 12
 
-    Image {
+    TintedIcon {
         Layout.preferredWidth: 18
         Layout.preferredHeight: 18
         Layout.alignment: Qt.AlignVCenter
-        source: root.iconSource
-        sourceSize.width: 36
-        sourceSize.height: 36
-        smooth: true
-        opacity: 0.72
-        visible: source != ""
+        name: root.iconName
+        color: Colors.inkDim
+        visible: root.iconName !== ""
     }
 
     Item {
@@ -89,16 +87,15 @@ RowLayout {
         }
     }
 
-    Text {
-        Layout.preferredWidth: 44
+    TextMetrics { id: pctMetrics; font: Theme.font.fonts.bodyStrong; text: "000%" }
+
+    StyledText {
+        role: "bodyStrong"
+        Layout.preferredWidth: Math.max(44, Math.ceil(pctMetrics.advanceWidth))
         Layout.alignment: Qt.AlignVCenter
         horizontalAlignment: Text.AlignRight
         text: root.valueLabel
         color: Colors.fgSurface
-        font.family: Theme.font.family.inter_medium
-        font.pixelSize: Theme.font.size.sm
-        font.weight: Font.Medium
-        font.letterSpacing: 0.2
     }
 
     function _commitX(x) {

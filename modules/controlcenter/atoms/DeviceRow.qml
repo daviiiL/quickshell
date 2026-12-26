@@ -8,7 +8,7 @@ import qs.widgets
 Rectangle {
     id: root
 
-    required property string icon
+    property string icon: ""
     required property string name
     property string meta: ""
     property bool clickable: false
@@ -19,81 +19,117 @@ Rectangle {
     property bool showChevron: false
     property bool showSeparator: false
 
-    signal activated()
+    property bool iconOn: false
+    property string dot: ""
+    property int signalStrength: -1
+    property string actionText: ""
+    property color nameColor: Colors.fgSurface
 
-    readonly property bool hot: mouseArea.containsMouse
-    readonly property int animMs: Theme.anim.durations.xs * 0.6
+    signal activated()
+    signal actionClicked()
+
+    readonly property bool hot: root.clickable && mouseArea.containsMouse
+    property real hotK: root.hot ? 1 : 0
+    Behavior on hotK { NumberAnimation { duration: Theme.anim.durations.xs * 0.6 } }
 
     Layout.fillWidth: true
-    implicitHeight: 52
+    implicitHeight: Math.max(50, row.implicitHeight + 14)
 
-    color: root.clickable && root.hot ? Qt.alpha(Colors.fgSurface, 0.03) : "transparent"
-    Behavior on color { ColorAnimation { duration: root.animMs } }
+    color: Qt.alpha(Colors.wellHot, root.hotK)
+
+    MouseArea {
+        id: mouseArea
+        anchors.fill: parent
+        hoverEnabled: root.clickable
+        cursorShape: root.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onClicked: if (root.clickable) root.activated()
+    }
 
     RowLayout {
-        anchors.fill: parent
+        id: row
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
         anchors.leftMargin: 14
         anchors.rightMargin: 14
         spacing: 12
 
-        Rectangle {
-            Layout.preferredWidth: 26
-            Layout.preferredHeight: 26
-            Layout.alignment: Qt.AlignVCenter
-            radius: 3
-            color: Colors.surfaceContainer
-            border.color: Colors.hair
-            border.width: Theme.ui.mainBarHairWidth
-
-            MaterialSymbol {
-                anchors.centerIn: parent
-                icon: root.icon
-                iconSize: 13
-                fontColor: Colors.inkDim
-            }
+        IconBadge {
+            visible: root.icon.length > 0
+            icon: root.icon
+            on: root.iconOn
         }
 
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignVCenter
             spacing: 1
 
-            Text {
+            StyledText {
                 Layout.fillWidth: true
-            text: root.name
-            color: Colors.fgSurface
-            font.family: Theme.font.family.inter_medium
-            font.pixelSize: Theme.font.size.body
-            font.weight: Font.Medium
-            elide: Text.ElideRight
-        }
+                role: "bodyStrong"
+                text: root.name
+                color: root.nameColor
+            }
 
-        Text {
-            visible: root.meta.length > 0
-            Layout.fillWidth: true
-            text: root.meta
-            color: Colors.inkDimmer
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.caption
-            elide: Text.ElideRight
-        }
+            RowLayout {
+                visible: root.meta.length > 0
+                Layout.fillWidth: true
+                spacing: 6
+
+                Rectangle {
+                    visible: root.dot.length > 0
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitWidth: 6
+                    implicitHeight: 6
+                    radius: 3
+                    color: root.dot === "busy" ? Colors.busy : Colors.live
+                }
+
+                StyledText {
+                    Layout.fillWidth: true
+                    role: "caption"
+                    text: root.meta
+                }
+            }
         }
 
         MaterialSymbol {
             visible: root.secure
             Layout.alignment: Qt.AlignVCenter
             icon: "lock"
-            iconSize: 12
-            fontColor: Colors.inkFaint
+            iconRole: "sm"
+            fontColor: Colors.inkDimmer
         }
 
-        Text {
+        Row {
+            visible: root.signalStrength >= 0
+            Layout.alignment: Qt.AlignVCenter
+            Layout.preferredHeight: 12
+            spacing: 2
+
+            Repeater {
+                model: [4, 7, 10, 12]
+
+                Rectangle {
+                    required property int modelData
+                    required property int index
+                    anchors.bottom: parent.bottom
+                    width: 3
+                    height: modelData
+                    radius: 1
+                    color: root.signalStrength > index * 25 ? Colors.fgSurface : Colors.inkFaint
+                }
+            }
+        }
+
+        StyledText {
             visible: root.trailingText.length > 0
             Layout.alignment: Qt.AlignVCenter
+            role: "caption"
             text: root.trailingText
             color: Colors.inkDim
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.body
         }
 
         Chip {
@@ -103,12 +139,18 @@ Rectangle {
             variant: root.chipVariant
         }
 
+        GhostButton {
+            visible: root.actionText.length > 0
+            text: root.actionText
+            onClicked: root.actionClicked()
+        }
+
         MaterialSymbol {
             visible: root.showChevron
             Layout.alignment: Qt.AlignVCenter
             icon: "chevron_right"
-            iconSize: 14
-            fontColor: Colors.inkFaint
+            iconRole: "sm"
+            fontColor: Colors.inkDimmer
         }
     }
 
@@ -117,15 +159,7 @@ Rectangle {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        height: Theme.ui.mainBarHairWidth
-        color: Colors.hair
-    }
-
-    MouseArea {
-        id: mouseArea
-        anchors.fill: parent
-        hoverEnabled: root.clickable
-        cursorShape: root.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
-        onClicked: { if (root.clickable) root.activated() }
+        height: 1
+        color: Colors.line
     }
 }

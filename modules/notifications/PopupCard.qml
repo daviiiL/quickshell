@@ -4,8 +4,9 @@ import QtQuick
 import QtQuick.Layouts
 import qs.common
 import qs.services
+import qs.widgets
 
-Rectangle {
+PopupSurface {
     id: root
 
     required property var card   // { id, notif, mergeCount, ... } from PopupStackController
@@ -18,7 +19,8 @@ Rectangle {
 
     width: 340
     implicitHeight: Math.max(82, layout.implicitHeight)
-    radius: 4
+    radius: Theme.ui.radius.sm
+    compact: true
 
     readonly property real slotYOffset: role === "peek1" ? 14 : role === "peek2" ? 28 : 0
     readonly property real slotScale:   role === "peek1" ? 0.96 : role === "peek2" ? 0.92 : 1.0
@@ -92,22 +94,38 @@ Rectangle {
             easing.bezierCurve: Theme.anim.curves.standard
         }
     }
-    Behavior on color {
-        ColorAnimation { duration: Theme.anim.durations.promote }
-    }
-    Behavior on border.color {
-        ColorAnimation { duration: Theme.anim.durations.promote }
-    }
-
-    color: isActiveOrDismissing    ? Colors.panelBg
-         : role === "peek1"        ? Colors.surfaceContainerHigh
-         : Colors.surfaceContainer
-    border.color: root.urgency === "critical" ? Colors.criticalHalo
-                : isActiveOrDismissing   ? Colors.hair
-                : Colors.hairHot
-    border.width: 1
-
     readonly property string urgency: root.card.urgency ?? "normal"
+    readonly property bool isLow: urgency === "low"
+
+    Rectangle {
+        id: tint
+        anchors.fill: parent
+        anchors.margins: 1
+        radius: Math.max(0, root.cornerRadius - 1)
+        color: root.isActiveOrDismissing ? "transparent"
+             : root.role === "peek1"     ? Colors.well
+             : Colors.wellHot
+
+        Behavior on color {
+            ColorAnimation { duration: Theme.anim.durations.promote }
+        }
+    }
+    Rectangle {
+        visible: root.urgency === "critical"
+        anchors.fill: parent
+        radius: root.cornerRadius
+        color: "transparent"
+        border.width: 1
+        border.color: Colors.raised
+
+        Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            color: "transparent"
+            border.width: 1
+            border.color: Colors.criticalHalo
+        }
+    }
 
     readonly property var    _notif:   root.card.notif
     readonly property string summary: (_notif?.summary ?? "").length > 0 ? _notif.summary : (_notif?.appName ?? "")
@@ -116,7 +134,7 @@ Rectangle {
     readonly property string imageSrc: (_notif?.image ?? "").length > 0 ? _notif.image : (_notif?.appIcon ?? "")
 
     property real dragOpacityFactor: 1.0
-    opacity: (urgency === "low" ? 0.78 : 1.0) * dragOpacityFactor
+    opacity: dragOpacityFactor
 
     MouseArea {
         id: clickArea
@@ -183,61 +201,52 @@ Rectangle {
                 Layout.preferredWidth: 24
                 Layout.preferredHeight: 24
                 radius: 3
-                color: root.urgency === "critical" ? Colors.criticalChipFill : Colors.surfaceContainerHigh
-                border.color: root.urgency === "critical" ? Colors.criticalHalo : Colors.hair
+                color: root.urgency === "critical" ? Colors.criticalChipFill : Colors.well
+                border.color: root.urgency === "critical" ? Colors.criticalHalo : Colors.line
                 border.width: 1
-                 Text {
-                     anchors.centerIn: parent
-                     text: (root.appName.length > 0 ? root.appName[0] : "?").toUpperCase()
-                     color: root.urgency === "critical" ? Colors.error : Colors.primary
-                     font.pixelSize: Theme.font.size.body
-                     font.family: Theme.font.family.inter_medium
-                     font.weight: Font.Medium
-                 }
+                StyledText {
+                    role: "bodyStrong"
+                    anchors.centerIn: parent
+                    text: (root.appName.length > 0 ? root.appName[0] : "?").toUpperCase()
+                    color: root.urgency === "critical" ? Colors.error : Colors.primary
+                }
             }
 
-             Text {
-                 Layout.fillWidth: true
-                 text: root.appName
-                 elide: Text.ElideRight
-                 color: Colors.inkDimmer
-                 font.pixelSize: Theme.font.size.caption
-                 font.family: Theme.font.family.inter_medium
-                 font.weight: Font.Medium
-                 font.letterSpacing: Theme.font.tracking.none
-             }
+            StyledText {
+                role: "label"
+                Layout.fillWidth: true
+                text: root.appName
+                color: Colors.inkDimmer
+            }
 
             Rectangle {
                 visible: root.card.mergeCount > 0
                 Layout.preferredHeight: 18
                 Layout.preferredWidth: countText.implicitWidth + 10
                 radius: 9
-                color: Colors.surfaceContainerHigh
-                border.color: Colors.hair
+                color: Colors.well
+                border.color: Colors.line
                 border.width: 1
-                 Text {
-                     id: countText
-                     anchors.centerIn: parent
-                     text: "+" + (root.card.mergeCount + 1)
-                     color: Colors.inkDim
-                     font.pixelSize: Theme.font.size.caption
-                     font.family: Theme.font.family.inter_medium
-                     font.weight: Font.Medium
-                 }
+                StyledText {
+                    id: countText
+                    role: "label"
+                    anchors.centerIn: parent
+                    text: "+" + (root.card.mergeCount + 1)
+                    color: Colors.inkDim
+                }
             }
 
-             Text {
-                 text: StringUtils.relativeTime(root._notif?.time ?? Date.now())
-                 color: Colors.inkDimmer
-                 font.pixelSize: Theme.font.size.caption
-                 font.family: Theme.font.family.inter_regular
-             }
+            StyledText {
+                role: "caption"
+                text: StringUtils.relativeTime(root._notif?.time ?? Date.now())
+                color: Colors.inkDimmer
+            }
 
-             Text {
-                 text: "×"
-                 color: dismissMa.containsMouse ? Colors.fgSurface : Colors.inkFaint
-                 font.pixelSize: Theme.font.size.bodyLarge
-                 MouseArea {
+            StyledText {
+                role: "heading"
+                text: "×"
+                color: dismissMa.containsMouse ? Colors.fgSurface : Colors.inkFaint
+                MouseArea {
                      id: dismissMa
                      anchors.fill: parent
                      anchors.margins: -6
@@ -259,28 +268,22 @@ Rectangle {
                 Layout.fillWidth: true
                 spacing: 5
 
-                 Text {
-                     Layout.fillWidth: true
-                     text: root.summary
-                     color: Colors.fgSurface
-                     font.pixelSize: Theme.font.size.bodyLarge
-                     font.family: root.urgency === "low" ? Theme.font.family.inter_regular : Theme.font.family.inter_medium
-                     font.weight: root.urgency === "low" ? Font.Normal : Font.Medium
-                     elide: Text.ElideRight
-                 }
+                StyledText {
+                    role: root.isLow ? "body" : "heading"
+                    Layout.fillWidth: true
+                    text: root.summary
+                    color: root.isLow ? Colors.inkDim : Colors.fgSurface
+                }
 
-                 Text {
-                     Layout.fillWidth: true
-                     visible: root.body.length > 0
-                     text: root.body
-                     color: root.role === "active" ? Colors.inkDim : Colors.inkDimmer
-                     font.pixelSize: Theme.font.size.body
-                     font.family: Theme.font.family.inter_regular
-                     wrapMode: Text.Wrap
-                     lineHeight: 1.4
-                     maximumLineCount: 2
-                     elide: Text.ElideRight
-                 }
+                StyledText {
+                    role: "body"
+                    Layout.fillWidth: true
+                    visible: root.body.length > 0
+                    text: root.body
+                    color: root.role === "active" && !root.isLow ? Colors.inkDim : Colors.inkDimmer
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                }
             }
 
             Rectangle {
@@ -290,7 +293,7 @@ Rectangle {
                 Layout.preferredHeight: 60
                 radius: 3
                 color: "transparent"
-                border.color: Colors.hair
+                border.color: Colors.line
                 border.width: 1
                 clip: true
                 Image {
@@ -332,34 +335,6 @@ Rectangle {
         height: parent.height - 16
         color: Colors.error
         radius: 1
-    }
-
-    Rectangle {
-        visible: root.isActiveOrDismissing
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        width: 1
-        height: 100
-        z: 4
-        gradient: Gradient {
-            orientation: Gradient.Vertical
-            GradientStop { position: 0.0; color: "transparent" }
-            GradientStop { position: 1.0; color: Colors.hairCatch }
-        }
-    }
-
-    Rectangle {
-        visible: root.isActiveOrDismissing
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        width: 110
-        height: 1
-        z: 4
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: "transparent" }
-            GradientStop { position: 1.0; color: Colors.hairCatch }
-        }
     }
 
     MouseArea {

@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import qs.common
+import qs.widgets
 import qs.modules.powerprofileoverlay
 
 Scope {
@@ -68,9 +69,9 @@ Scope {
 
                 Keys.onEscapePressed: GlobalStates.powerProfileOverlayOpen = false
 
-                Rectangle {
+                PopupSurface {
                     width: 280
-                    height: content.implicitHeight
+                    height: overlayContent.implicitHeight + 2
 
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: Theme.ui.mainBarHeight
@@ -81,11 +82,8 @@ Scope {
                         return Math.max(8, Math.min(root.width - width - 8, centerX - screenX - width / 2));
                     }
 
-                    color: Colors.panelBg
                     radius: Theme.ui.radius.md
-                    border.color: Colors.hair
-                    border.width: Theme.ui.mainBarHairWidth
-                    clip: true
+                    floating: true
 
                     opacity: root.shown ? 1 : 0
                     Behavior on opacity {
@@ -107,28 +105,22 @@ Scope {
                         }
                     }
 
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        width: 120
-                        height: Theme.ui.mainBarHairWidth
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: Qt.alpha(Colors.barAccent, 0.55) }
-                            GradientStop { position: 1.0; color: "transparent" }
-                        }
-                    }
-
                     MouseArea {
                         anchors.fill: parent
                         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                     }
 
-                    OverlayContent {
-                        id: content
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
+                    Item {
+                        anchors.fill: parent
+                        anchors.margins: 1
+                        clip: true
+
+                        OverlayContent {
+                            id: overlayContent
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                        }
                     }
                 }
             }

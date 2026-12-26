@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Wayland
 import qs.common
 import qs.services
+import qs.widgets
 import qs.modules.networkoverlay
 
 Scope {
@@ -71,7 +72,7 @@ Scope {
 
                 Keys.onEscapePressed: GlobalStates.networkOverlayOpen = false
 
-                Rectangle {
+                PopupSurface {
                     width: 300
                     height: Math.min(440, root.height - Theme.ui.mainBarHeight - 24)
 
@@ -84,10 +85,8 @@ Scope {
                         return Math.max(8, Math.min(root.width - width - 8, centerX - screenX - width / 2));
                     }
 
-                    color: Colors.panelBg
-                    radius: 4
-                    border.color: Colors.hair
-                    border.width: Theme.ui.mainBarHairWidth
+                    radius: Theme.ui.radius.sm
+                    floating: true
 
                     opacity: root.shown ? 1 : 0
                     Behavior on opacity {
@@ -109,18 +108,6 @@ Scope {
                         }
                     }
 
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        width: 120
-                        height: Theme.ui.mainBarHairWidth
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: Qt.alpha(Colors.barAccent, 0.55) }
-                            GradientStop { position: 1.0; color: "transparent" }
-                        }
-                    }
-
                     MouseArea {
                         anchors.fill: parent
                         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
@@ -128,6 +115,7 @@ Scope {
 
                     OverlayContent {
                         anchors.fill: parent
+                        anchors.margins: 1
                     }
                 }
             }

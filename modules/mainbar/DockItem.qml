@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import qs.common
+import qs.widgets
 
 Rectangle {
     id: root
@@ -64,20 +65,18 @@ Rectangle {
         anchors.right: parent.right
         anchors.topMargin: 2
         anchors.rightMargin: 2
-        height: 16
-        width: Math.max(16, badgeLabel.implicitWidth + 6)
-        radius: 8
+        height: Math.max(16, badgeLabel.implicitHeight - 4)
+        width: Math.max(height, badgeLabel.implicitWidth + 6)
+        radius: height / 2
         color: Colors.barAccent
         border.width: 2
         border.color: Colors.barBg
 
-        Text {
+        StyledText {
             id: badgeLabel
+            role: "bodyStrong"
             anchors.centerIn: parent
             text: root.unreadCount
-            font.family: Theme.font.family.inter_bold
-            font.weight: Font.Bold
-            font.pixelSize: Theme.font.size.sm
             color: Colors.barBg
         }
     }

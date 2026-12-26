@@ -20,7 +20,7 @@ Rectangle {
 
     property bool isSelected: mouseArea.containsMouse || index === currentParentIndex
 
-    height: 56
+    height: Math.max(56, textColumn.implicitHeight + 24)
     color: isSelected ? Colors.surfaceContainerLow : "transparent"
 
     Behavior on color {
@@ -59,7 +59,7 @@ Rectangle {
             if (contentLower[i] === queryLower[qIndex]) {
                 if (i > lastIndex)
                     result += StringUtils.escapeHtml(content.slice(lastIndex, i));
-                result += `<u style="text-decoration:none;"><font color="#c8c8c8">`
+                result += `<u style="text-decoration:none;"><font color="${Colors.inkDim}">`
                     + StringUtils.escapeHtml(content[i])
                     + `</font></u>`;
                 lastIndex = i + 1;
@@ -85,9 +85,9 @@ Rectangle {
             Layout.preferredHeight: 28
             Layout.alignment: Qt.AlignVCenter
             radius: 4
-            color: root.isSelected ? Colors.surfaceContainerHigh : Colors.surfaceContainerLow
+            color: root.isSelected ? Colors.wellOn : Colors.well
             border.width: 1
-            border.color: root.isSelected ? Colors.hairHot : Colors.hair
+            border.color: root.isSelected ? Colors.hairHot : Colors.line
 
             Behavior on color        { ColorAnimation { duration: 120; easing.type: Easing.InOutQuad } }
             Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.InOutQuad } }
@@ -105,37 +105,34 @@ Rectangle {
         }
 
         ColumnLayout {
+            id: textColumn
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignVCenter
             spacing: 3
 
-             Text {
-                 Layout.fillWidth: true
-                 text: root.highlightContent(root.itemName, root.query)
-                 textFormat: Text.StyledText
-                 font.family: Theme.font.family.inter
-                 font.pixelSize: Theme.font.size.bodyLarge
-                 color: Colors.fgSurface
-                 elide: Text.ElideRight
-             }
+            StyledText {
+                Layout.fillWidth: true
+                role: "bodyStrong"
+                text: root.highlightContent(root.itemName, root.query)
+                textFormat: Text.StyledText
+                color: Colors.fgSurface
+            }
 
-             Text {
-                 Layout.fillWidth: true
-                 text: root.itemComment
-                 font.family: Theme.font.family.inter_medium
-                 font.pixelSize: Theme.font.size.caption
-                 font.letterSpacing: Theme.font.tracking.none
-                 color: Qt.alpha(Colors.fgSurface, 0.42)
-                 elide: Text.ElideRight
-                 visible: root.itemComment !== ""
-             }
+            StyledText {
+                Layout.fillWidth: true
+                role: "caption"
+                text: root.itemComment
+                color: Colors.inkDimmer
+                visible: root.itemComment !== ""
+            }
         }
 
         MaterialSymbol {
-            Layout.preferredWidth: 20
+            Layout.preferredWidth: Math.max(20, Theme.font.icons.sm)
             Layout.alignment: Qt.AlignVCenter
             icon: "keyboard_return"
-            iconSize: 12
+            iconRole: "sm"
             fontColor: Qt.alpha(Colors.fgSurface, 0.56)
             opacity: root.isSelected ? 1 : 0
             horizontalAlignment: Text.AlignHCenter

@@ -10,6 +10,7 @@ RowLayout {
     id: root
 
     Layout.fillWidth: true
+    Layout.fillHeight: false
     spacing: 0
 
     property var toggles: [
@@ -39,8 +40,8 @@ RowLayout {
             property bool hovered: ma.containsMouse
 
             Layout.fillWidth: true
-            Layout.fillHeight: false
-            implicitHeight: 56
+            Layout.fillHeight: true
+            implicitHeight: Math.max(56, cellCol.implicitHeight + 14)
 
             Rectangle {
                 anchors.fill: parent
@@ -53,7 +54,7 @@ RowLayout {
                     anchors.right: parent.right
                     anchors.top: parent.top
                     height: Theme.ui.mainBarHairWidth
-                    color: Colors.hairHot
+                    color: Colors.inkFaint
                 }
 
                 Rectangle {
@@ -67,6 +68,7 @@ RowLayout {
             }
 
             ColumnLayout {
+                id: cellCol
                 anchors.centerIn: parent
                 spacing: 6
 
@@ -74,8 +76,6 @@ RowLayout {
                     Layout.alignment: Qt.AlignHCenter
                     implicitWidth: 16
                     implicitHeight: 16
-                    opacity: cell.hovered || cell.on ? 1.0 : 0.72
-                    Behavior on opacity { NumberAnimation { duration: 150 } }
 
                     IconImage {
                         anchors.fill: parent
@@ -96,14 +96,15 @@ RowLayout {
                     }
                 }
 
-                Text {
+                StyledText {
+                    role: "body"
                     Layout.alignment: Qt.AlignHCenter
                     Layout.maximumWidth: cell.width - 8
-                    elide: Text.ElideRight
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
                     text: cell.modelData.label
                     color: cell.hovered || cell.on ? Colors.fgSurface : Colors.inkDim
-                    font.family: Theme.font.family.inter_medium
-                    font.pixelSize: Theme.font.size.body
                     Behavior on color { ColorAnimation { duration: 150 } }
                 }
             }

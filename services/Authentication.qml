@@ -17,6 +17,11 @@ Singleton {
     property bool unlockInProgress: false
     property bool showFailure: false
 
+    readonly property int cooldownSeconds: 5
+    property int cooldownRemaining: 0
+    readonly property bool coolingDown: cooldownRemaining > 0
+    readonly property bool canAttempt: !unlockInProgress && !coolingDown && currentPassword.length > 0
+
     function clearPassword() {
         root.currentPassword = "";
     }
@@ -27,8 +32,29 @@ Singleton {
     }
 
     function tryUnlock() {
+        if (!root.canAttempt)
+            return;
         root.unlockInProgress = true;
         pam.start();
+    }
+
+    function startCooldown() {
+        root.cooldownRemaining = root.cooldownSeconds;
+        cooldownTimer.restart();
+    }
+
+    Timer {
+        id: cooldownTimer
+        interval: 1000
+        repeat: true
+        onTriggered: {
+            root.cooldownRemaining = Math.max(0, root.cooldownRemaining - 1);
+            if (root.cooldownRemaining === 0) {
+                cooldownTimer.stop();
+                root.showFailure = false;
+                root.shouldReFocus();
+            }
+        }
     }
 
     Timer {
@@ -54,11 +80,11 @@ Singleton {
         onCompleted: result => {
             if (result == PamResult.Success) {
                 root.unlocked();
-                Quickshell.execDetached(["bash", "-c", Quickshell.shellPath("scripts/startup-sound.sh")]);
             } else {
                 root.clearPassword();
                 root.unlockInProgress = false;
                 root.showFailure = true;
+                root.startCooldown();
                 root.failed();
             }
         }

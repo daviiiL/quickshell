@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import qs.common
 import qs.services
+import qs.widgets
 
 RowLayout {
     id: root
@@ -18,7 +19,7 @@ RowLayout {
         property string label: ""
         property color textColor: Colors.inkDim
 
-        height: 28
+        height: Math.max(28, chipLabel.implicitHeight + 12)
         radius: 3
         border.width: 1
         border.color: Colors.hair
@@ -38,11 +39,11 @@ RowLayout {
                 color: chip.dotColor
             }
 
-            Text {
+            StyledText {
+                id: chipLabel
+                role: "caption"
+                caps: true
                 text: chip.label
-                font.pixelSize: Theme.font.size.caption
-                font.letterSpacing: Theme.font.tracking.caps
-                font.family: Theme.font.family.inter_regular
                 color: chip.textColor
             }
         }

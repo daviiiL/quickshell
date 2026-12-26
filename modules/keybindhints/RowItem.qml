@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import qs.common
+import qs.widgets
 
 Item {
     id: root
@@ -50,37 +51,32 @@ Item {
                 delegate: Rectangle {
                     required property string modelData
 
-                    height: 18
+                    height: Math.max(18, chipText.implicitHeight + 2)
                     width: Math.max(18, chipText.implicitWidth + 10)
                     border.width: 1
                     border.color: rowMouse.containsMouse ? Colors.hairHot : Colors.hair
                     radius: Theme.ui.radius.sm
                     color: "transparent"
 
-                    Text {
+                    StyledText {
                         id: chipText
                         anchors.centerIn: parent
+                        role: "caption"
                         text: parent.modelData
                         color: Colors.inkDim
-                        font.family: Theme.font.family.inter
-                        font.pixelSize: Theme.font.size.xs
-                        font.letterSpacing: 0.1
                     }
                 }
             }
         }
 
-        Text {
+        StyledText {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignVCenter
+            role: "body"
             text: root.label
             color: Colors.fgSurface
-            elide: Text.ElideRight
             horizontalAlignment: Text.AlignRight
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.bodyLarge
-            font.letterSpacing: 0.01
-            wrapMode: Text.NoWrap
         }
     }
 

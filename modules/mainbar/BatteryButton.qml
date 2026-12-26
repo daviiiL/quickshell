@@ -72,8 +72,8 @@ MainBarButton {
                 property color paintColor: {
                     if (!root.hasBattery)  return Colors.inkDim;
                     if (root.charging)     return Colors.live;
-                    if (root.level < 0.05) return "#ff5252";
-                    if (root.level < 0.10) return "#ff9a3d";
+                    if (root.level < 0.05) return Colors.error;
+                    if (root.level < 0.10) return Colors.warning;
                     return Colors.barAccent;
                 }
 
@@ -111,26 +111,23 @@ MainBarButton {
 
         Item { Layout.fillWidth: true }
 
-        Image {
+        TintedIcon {
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredWidth: 10
             Layout.preferredHeight: 10
-            source: Icons.charging
-            sourceSize.width: 20
-            sourceSize.height: 20
-            smooth: true
-            opacity: (root.hasBattery && root.charging) ? (root.hovered ? 1.0 : 0.56) : 0
+            name: "charging"
+            color: root.hovered ? Colors.fgSurface : Colors.inkDim
+            opacity: (root.hasBattery && root.charging) ? 1 : 0
+            Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
             Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.InOutQuad } }
         }
 
-        Text {
+        StyledText {
+            role: "label"
+            tooltipWhenTruncated: false
             visible: !root.hasBattery || Preferences.showBatteryPercentInBar
             text: root.hasBattery ? (Math.round(root.level * 100) + "%") : "PSU"
             color: root.hovered ? Colors.fgSurface : Colors.inkDim
-            font.family: Theme.font.family.inter_medium
-            font.weight: Font.Medium
-            font.pixelSize: Theme.font.size.caption
-            font.letterSpacing: 0
             horizontalAlignment: Text.AlignRight
             Behavior on color { ColorAnimation { duration: 150 } }
         }

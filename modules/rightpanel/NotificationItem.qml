@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import qs.common
 import qs.services
+import qs.widgets
 
 Rectangle {
     id: root
@@ -61,36 +62,28 @@ Rectangle {
                 Layout.fillWidth: true
                 spacing: 8
 
-                Text {
+                StyledText {
+                    role: "heading"
                     text: root.title
                     color: Colors.fgSurface
-                    font.family: Theme.font.family.inter_medium
-                    font.pixelSize: Theme.font.size.bodyLarge
-                    font.weight: Font.Medium
-                    elide: Text.ElideRight
                     Layout.fillWidth: true
                 }
 
-                Text {
+                StyledText {
+                    role: "caption"
                     visible: root.subLabel.length > 0
                     text: root.subLabel
                     color: Colors.inkDimmer
-                    font.family: Theme.font.family.inter_medium
-                    font.pixelSize: Theme.font.size.caption
-                    font.letterSpacing: Theme.font.tracking.none
                 }
             }
 
-            Text {
+            StyledText {
+                role: "body"
                 visible: root.message.length > 0
                 Layout.fillWidth: true
                 text: root.message
                 color: Colors.inkDim
-                font.family: Theme.font.family.inter_regular
-                font.pixelSize: Theme.font.size.body
-                lineHeight: 1.35
                 wrapMode: Text.Wrap
-                elide: Text.ElideRight
                 maximumLineCount: 2
             }
         }
@@ -99,19 +92,17 @@ Rectangle {
             Layout.alignment: Qt.AlignTop
             spacing: 2
 
-                Text {
+                StyledText {
+                    role: "caption"
                     text: StringUtils.relativeTime(root.notif.time)
                     color: Colors.inkDimmer
-                    font.family: Theme.font.family.inter_regular
-                    font.pixelSize: Theme.font.size.caption
-                    font.letterSpacing: 0.4
                 }
 
-                Text {
+                StyledText {
+                    role: "heading"
                     text: "×"
                     color: dismissMa.containsMouse ? Colors.fgSurface : Colors.inkFaint
                     opacity: ma.containsMouse ? 1 : 0
-                    font.pixelSize: Theme.font.size.bodyLarge
                     horizontalAlignment: Text.AlignRight
                     Layout.alignment: Qt.AlignRight
                     Behavior on opacity { NumberAnimation { duration: 150 } }

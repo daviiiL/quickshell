@@ -14,53 +14,38 @@ Item {
     property bool showSeparator: false
 
     Layout.fillWidth: true
-    implicitHeight: root.sub.length > 0 ? 52 : 44
+    implicitHeight: Math.max(50, row.implicitHeight + 14)
 
     RowLayout {
-        anchors.fill: parent
+        id: row
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
         anchors.leftMargin: 14
         anchors.rightMargin: 14
         spacing: 12
 
-        Rectangle {
-            Layout.preferredWidth: 26
-            Layout.preferredHeight: 26
-            Layout.alignment: Qt.AlignVCenter
-            radius: 3
-            color: Colors.surfaceContainer
-            border.color: Colors.hair
-            border.width: Theme.ui.mainBarHairWidth
-
-            MaterialSymbol {
-                anchors.centerIn: parent
-                icon: root.iconSymbol
-                iconSize: 13
-                fontColor: Colors.inkDim
-            }
+        IconBadge {
+            icon: root.iconSymbol
         }
 
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignVCenter
             spacing: 1
 
-            Text {
+            StyledText {
                 Layout.fillWidth: true
+                role: "bodyStrong"
                 text: root.label
-                color: Colors.fgSurface
-                font.family: Theme.font.family.inter
-                font.pixelSize: Theme.font.size.body
-                elide: Text.ElideRight
             }
 
-            Text {
+            StyledText {
                 visible: root.sub.length > 0
                 Layout.fillWidth: true
+                role: "caption"
                 text: root.sub
-                color: Colors.inkDimmer
-                font.family: Theme.font.family.inter
-                font.pixelSize: Theme.font.size.caption
-                elide: Text.ElideRight
             }
         }
     }
@@ -70,7 +55,7 @@ Item {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        height: Theme.ui.mainBarHairWidth
-        color: Colors.hair
+        height: 1
+        color: Colors.line
     }
 }

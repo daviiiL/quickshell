@@ -56,18 +56,18 @@ Rectangle {
         spacing: 12
 
         Item {
-            Layout.preferredWidth: 22
-            Layout.preferredHeight: 22
+            Layout.preferredWidth: Math.max(22, Theme.font.icons.lg)
+            Layout.preferredHeight: Math.max(22, Theme.font.icons.lg)
             Layout.alignment: Qt.AlignVCenter
 
             MaterialSymbol {
                 anchors.centerIn: parent
                 visible: !root.isConnecting
                 icon: root.wifiIcon
-                iconSize: 17
+                iconRole: "lg"
                 fill: root.isActive ? 1 : 0
                 fontColor: root.isWeak ? Colors.inkDim : Colors.fgSurface
-                opacity: root.isWeak ? 0.5 : (root.isActive ? 1.0 : 0.78)
+                opacity: root.isWeak ? 0.65 : (root.isActive ? 1.0 : 0.78)
             }
 
             Rectangle {
@@ -96,17 +96,18 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 2
 
-            Text {
+            StyledText {
                 Layout.fillWidth: true
+                role: root.isActive ? "bodyStrong" : "body"
                 text: root.ssid
                 color: root.isWeak ? Colors.inkDim : Colors.fgSurface
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.bodyLarge
-                font.weight: root.isActive ? Font.Medium : Font.Normal
-                elide: Text.ElideRight
             }
 
-            Text {
+            StyledText {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                role: "caption"
+                caps: showsSecurity
                 readonly property bool showsSecurity: !root.isConnecting && !root.isActive && root.security.length > 0
                 text: root.isConnecting
                         ? "Connecting…"
@@ -116,9 +117,6 @@ Rectangle {
                 color: root.isConnecting
                         ? Colors.fgSurface
                         : (root.isActive ? Colors.live : Colors.inkDimmer)
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.caption
-                font.letterSpacing: showsSecurity ? Theme.font.tracking.caps : Theme.font.tracking.none
             }
         }
 
@@ -126,19 +124,17 @@ Rectangle {
             visible: root.isSecure
             Layout.alignment: Qt.AlignVCenter
             icon: "lock"
-            iconSize: 14
+            iconRole: "md"
             fontColor: Colors.inkDimmer
         }
 
-        Text {
-            Layout.preferredWidth: 34
+        StyledText {
+            Layout.preferredWidth: Math.round(34 * Theme.font.rem / 14)
             Layout.alignment: Qt.AlignVCenter
+            role: "body"
             horizontalAlignment: Text.AlignRight
             text: root.strength + "%"
             color: Colors.inkDim
-            font.family: Theme.font.family.inter_regular
-            font.pixelSize: Theme.font.size.body
-            font.letterSpacing: 0.2
         }
     }
 

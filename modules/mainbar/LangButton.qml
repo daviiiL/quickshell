@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.common
 import qs.services
+import qs.widgets
 
 Rectangle {
     id: root
@@ -12,7 +13,7 @@ Rectangle {
     readonly property int labelLead: 8
 
     // collapsed width is fixed to the wider code so EN <-> 拼 never shifts neighbors
-    readonly property real codeSlot: Math.max(enMetrics.advanceWidth, cjkMetrics.advanceWidth)
+    readonly property real codeSlot: Math.max(enProbe.implicitWidth, cjkProbe.implicitWidth)
     readonly property real collapsedW: codeSlot + 2 * padX
     readonly property real expandedW: collapsedW + labelLead + labelText.implicitWidth
 
@@ -36,19 +37,8 @@ Rectangle {
     Behavior on color        { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
     Behavior on border.color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
 
-    TextMetrics {
-        id: enMetrics
-        font.family: Theme.font.family.inter_medium
-        font.pixelSize: Theme.font.size.body
-        font.weight: Font.Medium
-        font.letterSpacing: 0.7
-        text: "EN"
-    }
-    TextMetrics {
-        id: cjkMetrics
-        font.pixelSize: Theme.font.size.bodyLarge
-        text: "拼"
-    }
+    StyledText { id: enProbe;  visible: false; role: "bodyStrong"; caps: true; text: "EN" }
+    StyledText { id: cjkProbe; visible: false; role: "heading"; text: "拼" }
 
     // accent streak across the top edge while announcing
     Rectangle {
@@ -67,29 +57,25 @@ Rectangle {
         Behavior on opacity { NumberAnimation { duration: 200 } }
     }
 
-    Text {
+    StyledText {
         id: codeText
+        role: Fcitx.isCjk ? "heading" : "bodyStrong"
+        caps: !Fcitx.isCjk
         x: root.padX + (root.codeSlot - width) / 2
         anchors.verticalCenter: parent.verticalCenter
         text: Fcitx.currentCode
         color: root.announcing ? Colors.fgSurface : Colors.inkDim
-        font.family: Fcitx.isCjk ? Theme.font.family.inter : Theme.font.family.inter_medium
-        font.pixelSize: Fcitx.isCjk ? Theme.font.size.bodyLarge : Theme.font.size.body
-        font.weight: Fcitx.isCjk ? Font.Normal : Font.Medium
-        font.letterSpacing: Fcitx.isCjk ? 0 : 0.7
         Behavior on color { ColorAnimation { duration: 150 } }
     }
 
-    Text {
+    StyledText {
         id: labelText
+        role: Fcitx.isCjk ? "bodyStrong" : "label"
+        caps: !Fcitx.isCjk
         x: root.padX + root.codeSlot + root.labelLead
         anchors.verticalCenter: parent.verticalCenter
         text: Fcitx.currentDisplay
         color: Fcitx.isCjk ? Colors.inkDim : Colors.inkDimmer
-        font.family: Theme.font.family.inter_medium
-        font.pixelSize: Fcitx.isCjk ? Theme.font.size.body : Theme.font.size.caption
-        font.weight: Font.Medium
-        font.letterSpacing: Fcitx.isCjk ? Theme.font.tracking.none : Theme.font.tracking.caps
         opacity: root.announcing ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 200 } }
     }

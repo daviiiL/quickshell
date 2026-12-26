@@ -64,20 +64,18 @@ Scope {
             component KeyChip: Rectangle {
                 property alias text: chipText.text
 
-                height: 18
+                height: Math.max(18, chipText.implicitHeight + 2)
                 width: Math.max(18, chipText.implicitWidth + 10)
                 color: "transparent"
                 border.width: 1
-                border.color: Colors.hair
+                border.color: Colors.line
                 radius: Theme.ui.radius.sm
 
-                Text {
+                StyledText {
                     id: chipText
                     anchors.centerIn: parent
+                    role: "caption"
                     color: Colors.inkDim
-                    font.family: Theme.font.family.inter
-                    font.pixelSize: Theme.font.size.caption
-                    font.letterSpacing: 0.1
                 }
             }
 
@@ -95,7 +93,7 @@ Scope {
 
                 Rectangle {
                     anchors.fill: parent
-                    color: Qt.rgba(0, 0, 0, 0.35)
+                    color: Qt.rgba(0, 0, 0, 0.60)
                     layer.enabled: true
                     layer.effect: MultiEffect {
                         blurEnabled: true
@@ -104,7 +102,7 @@ Scope {
                     }
                 }
 
-                Rectangle {
+                PopupSurface {
                     id: card
 
                     // Fuzzy filter over the finite bind list: keep sections, drop
@@ -129,17 +127,14 @@ Scope {
 
                     // Same width calculation as AppLauncherPanel's contentRect
                     width: 560
-                    implicitHeight: Math.min(innerColumn.implicitHeight, Math.round(panel.height * 0.56)) + footer.height
+                    implicitHeight: Math.min(innerColumn.implicitHeight, Math.round(panel.height * 0.56)) + footer.height + 2
 
                     anchors.top: parent.top
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.topMargin: Math.round(panel.height * 0.16)
 
-                    color: Colors.panelBg
                     radius: Theme.ui.radius.md
-                    border.width: 1
-                    border.color: Colors.hair
-                    clip: true
+                    floating: true
 
                     scale: panel.visible ? 1 : 0.97
                     opacity: panel.visible ? 1 : 0
@@ -182,204 +177,186 @@ Scope {
                         onPressed: searchField.forceActiveFocus()
                     }
 
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        width: 180
-                        height: 1
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: Colors.hairCatch }
-                            GradientStop { position: 1.0; color: "transparent" }
-                        }
-                    }
+                    Item {
+                        id: cardBody
+                        anchors.fill: parent
+                        anchors.margins: 1
+                        clip: true
 
-                    ColumnLayout {
-                        id: innerColumn
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.bottom: footer.top
-                        spacing: 0
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.leftMargin: 16
-                            Layout.rightMargin: 16
-                            Layout.topMargin: 12
-                            Layout.bottomMargin: 12
-                            spacing: 12
-
-                            MaterialSymbol {
-                                Layout.preferredWidth: 20
-                                Layout.alignment: Qt.AlignVCenter
-                                icon: "search"
-                                iconSize: 16
-                                fontColor: Qt.alpha(Colors.fgSurface, 0.56)
-                                horizontalAlignment: Text.AlignHCenter
-                            }
-
-                            TextField {
-                                id: searchField
-
-                                Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignVCenter
-
-                                placeholderText: "filter keybinds…"
-                                placeholderTextColor: Qt.alpha(Colors.fgSurface, 0.30)
-                                color: Colors.fgSurface
-                                selectionColor: Colors.hairHot
-                                selectedTextColor: Colors.fgSurface
-                                font.family: Theme.font.family.inter
-                                font.pixelSize: Theme.font.size.md
-
-                                padding: 0
-                                leftPadding: 0
-                                rightPadding: 0
-                                topPadding: 0
-                                bottomPadding: 0
-
-                                background: Item {}
-
-                                Keys.onPressed: event => {
-                                    if (event.key === Qt.Key_Escape) {
-                                        if (searchField.text.length > 0) {
-                                            searchField.text = ""
-                                        } else {
-                                            panel.closeKeybindHints()
-                                        }
-                                        event.accepted = true
-                                    }
-                                }
-                            }
-
-                            Text {
-                                Layout.alignment: Qt.AlignVCenter
-                                text: card.bindCount + " binds"
-                                color: Colors.inkDim
-                                font.family: Theme.font.family.inter
-                                font.pixelSize: Theme.font.size.xs
-                                font.letterSpacing: 0.1
-                            }
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 1
-                            color: Colors.hair
-                        }
-
-                        ListView {
-                            id: list
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            implicitHeight: contentHeight
-                            visible: card.bindCount > 0
-                            clip: true
-                            boundsBehavior: Flickable.StopAtBounds
-                            spacing: 0
-                            model: card.filteredSections
-                            delegate: SectionRow {
-                                required property var modelData
-                                required property int index
-                                width: ListView.view.width
-                                name: modelData.name
-                                rows: modelData.rows
-                                lastSection: index === list.count - 1
-                            }
-                        }
-
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: visible ? 30 + noMatchText.implicitHeight + 30 : 0
-                            visible: card.bindCount === 0
-
-                            Text {
-                                id: noMatchText
-                                anchors.centerIn: parent
-                                text: `No matches for "${card.query}"`
-                                color: Qt.alpha(Colors.fgSurface, 0.42)
-                                font.family: Theme.font.family.inter
-                                font.pixelSize: Theme.font.size.body
-                                font.letterSpacing: Theme.font.tracking.none
-                                horizontalAlignment: Text.AlignHCenter
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        id: footer
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: 38
-                        color: "transparent"
-
-                        Rectangle {
+                        ColumnLayout {
+                            id: innerColumn
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.top: parent.top
-                            height: 1
-                            color: Colors.hair
-                        }
-
-                        RowLayout {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 16
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 10
-
-                            Text {
-                                text: "Important hotkeys"
-                                color: Colors.inkDimmer
-                                font.family: Theme.font.family.inter
-                                font.pixelSize: Theme.font.size.caption
-                                font.weight: Font.Medium
-                                font.letterSpacing: Theme.font.tracking.none
-                            }
-
-                            Text {
-                                text: "niri"
-                                color: Colors.inkDim
-                                font.family: Theme.font.family.inter
-                                font.pixelSize: Theme.font.size.caption
-                                font.letterSpacing: 0.1
-                            }
-                        }
-
-                        RowLayout {
-                            anchors.right: parent.right
-                            anchors.rightMargin: 16
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 14
+                            anchors.bottom: footer.top
+                            spacing: 0
 
                             RowLayout {
-                                spacing: 6
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 16
+                                Layout.rightMargin: 16
+                                Layout.topMargin: 12
+                                Layout.bottomMargin: 12
+                                spacing: 12
 
-                                KeyChip { text: "super" }
-                                KeyChip { text: "shift" }
-                                KeyChip { text: "/" }
+                                MaterialSymbol {
+                                    Layout.preferredWidth: Math.max(20, Theme.font.icons.lg)
+                                    Layout.alignment: Qt.AlignVCenter
+                                    icon: "search"
+                                    iconRole: "lg"
+                                    fontColor: Qt.alpha(Colors.fgSurface, 0.56)
+                                    horizontalAlignment: Text.AlignHCenter
+                                }
 
-                                Text {
-                                    text: "Toggle"
+                                TextField {
+                                    id: searchField
+
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignVCenter
+
+                                    placeholderText: "filter keybinds…"
+                                    placeholderTextColor: Colors.inkDimmer
+                                    color: Colors.fgSurface
+                                    selectionColor: Colors.hairHot
+                                    selectedTextColor: Colors.fgSurface
+                                    font: Theme.font.fonts.heading
+
+                                    padding: 0
+                                    leftPadding: 0
+                                    rightPadding: 0
+                                    topPadding: 0
+                                    bottomPadding: 0
+
+                                    background: Item {}
+
+                                    Keys.onPressed: event => {
+                                        if (event.key === Qt.Key_Escape) {
+                                            if (searchField.text.length > 0) {
+                                                searchField.text = ""
+                                            } else {
+                                                panel.closeKeybindHints()
+                                            }
+                                            event.accepted = true
+                                        }
+                                    }
+                                }
+
+                                StyledText {
+                                    Layout.alignment: Qt.AlignVCenter
+                                    role: "caption"
+                                    text: card.bindCount + " binds"
+                                    color: Colors.inkDim
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 1
+                                color: Colors.line
+                            }
+
+                            ListView {
+                                id: list
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                implicitHeight: contentHeight
+                                visible: card.bindCount > 0
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
+                                spacing: 0
+                                model: card.filteredSections
+                                delegate: SectionRow {
+                                    required property var modelData
+                                    required property int index
+                                    width: ListView.view.width
+                                    name: modelData.name
+                                    rows: modelData.rows
+                                    lastSection: index === list.count - 1
+                                }
+                            }
+
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: visible ? 30 + noMatchText.implicitHeight + 30 : 0
+                                visible: card.bindCount === 0
+
+                                StyledText {
+                                    id: noMatchText
+                                    anchors.centerIn: parent
+                                    width: Math.min(implicitWidth, parent.width - 32)
+                                    role: "body"
+                                    text: `No matches for "${card.query}"`
                                     color: Colors.inkDimmer
-                                    font.family: Theme.font.family.inter
-                                    font.pixelSize: Theme.font.size.caption
-                                    font.letterSpacing: Theme.font.tracking.none
+                                    horizontalAlignment: Text.AlignHCenter
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            id: footer
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 38
+                            color: "transparent"
+
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                height: 1
+                                color: Colors.line
+                            }
+
+                            RowLayout {
+                                anchors.left: parent.left
+                                anchors.leftMargin: 16
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 10
+
+                                StyledText {
+                                    role: "label"
+                                    text: "Important hotkeys"
+                                    color: Colors.inkDimmer
+                                }
+
+                                StyledText {
+                                    role: "caption"
+                                    text: "niri"
+                                    color: Colors.inkDim
                                 }
                             }
 
                             RowLayout {
-                                spacing: 6
+                                anchors.right: parent.right
+                                anchors.rightMargin: 16
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 14
 
-                                KeyChip { text: "esc" }
+                                RowLayout {
+                                    spacing: 6
 
-                                Text {
-                                    text: "Close"
-                                    color: Colors.inkDimmer
-                                    font.family: Theme.font.family.inter
-                                    font.pixelSize: Theme.font.size.caption
-                                    font.letterSpacing: Theme.font.tracking.none
+                                    KeyChip { text: "super" }
+                                    KeyChip { text: "shift" }
+                                    KeyChip { text: "/" }
+
+                                    StyledText {
+                                        role: "caption"
+                                        text: "Toggle"
+                                        color: Colors.inkDimmer
+                                    }
+                                }
+
+                                RowLayout {
+                                    spacing: 6
+
+                                    KeyChip { text: "esc" }
+
+                                    StyledText {
+                                        role: "caption"
+                                        text: "Close"
+                                        color: Colors.inkDimmer
+                                    }
                                 }
                             }
                         }

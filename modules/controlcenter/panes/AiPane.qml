@@ -15,6 +15,7 @@ Flickable {
     contentHeight: column.implicitHeight + column.anchors.topMargin + column.anchors.bottomMargin
     boundsBehavior: Flickable.StopAtBounds
     clip: true
+    ScrollBar.vertical: PaneScrollBar {}
 
     function saveKey(text: string): void {
         if (text.trim() === Gemini.apiKey)
@@ -27,32 +28,61 @@ Flickable {
         });
     }
 
+    readonly property var keyStatus: {
+        if (Secrets.probing) return { text: "Checking", variant: "default" };
+        if (!Secrets.available) return { text: "No keyring", variant: "err" };
+        if (Secrets.locked) return { text: "Keyring locked", variant: "warn" };
+        if (Gemini.keyLoading) return { text: "Loading", variant: "default" };
+        return Gemini.configured ? { text: "Key saved", variant: "live" } : { text: "Key missing", variant: "warn" };
+    }
+
     Component.onCompleted: Secrets.refresh()
 
-    component IconBtn: Rectangle {
-        id: ib
-        property string sym: ""
-        property bool on: false
-        signal clicked()
-        Layout.preferredWidth: 36
-        Layout.preferredHeight: 36
+    component Field: StyledTextField {
+        id: f
         Layout.alignment: Qt.AlignVCenter
-        radius: Theme.ui.radius.md
-        color: ibArea.containsMouse ? Colors.surfaceContainerHigh : Colors.surfaceContainer
-        border.width: Theme.ui.mainBarHairWidth
-        border.color: ibArea.containsMouse ? Colors.hairHot : Colors.hair
-        MaterialSymbol {
-            anchors.centerIn: parent
-            icon: ib.sym
-            iconSize: 15
-            fontColor: ibArea.containsMouse ? Colors.fgSurface : Colors.inkDim
+        implicitHeight: 30
+        topPadding: 0
+        bottomPadding: 0
+        leftPadding: 10
+        rightPadding: 10
+        verticalAlignment: TextInput.AlignVCenter
+        color: Colors.fgSurface
+        placeholderTextColor: Colors.inkDimmer
+        selectionColor: Colors.hairHot
+        selectedTextColor: Colors.fgSurface
+        background: Rectangle {
+            radius: Theme.ui.radius.sm
+            color: Colors.raised
+            border.width: 1
+            border.color: f.activeFocus ? Colors.lineOn : Colors.hairHot
         }
-        MouseArea {
-            id: ibArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: ib.clicked()
+    }
+
+    component RowFrame: Item {
+        id: frame
+        default property alias content: frameRow.data
+        property bool showSeparator: false
+        property int gap: 12
+        Layout.fillWidth: true
+        implicitHeight: Math.max(50, frameRow.implicitHeight + 14)
+
+        RowLayout {
+            id: frameRow
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            spacing: frame.gap
+        }
+
+        Rectangle {
+            visible: frame.showSeparator
+            anchors.bottom: parent.bottom
+            width: parent.width
+            height: 1
+            color: Colors.line
         }
     }
 
@@ -64,10 +94,69 @@ Flickable {
         anchors.leftMargin: 26
         anchors.rightMargin: 26
         anchors.topMargin: 22
-        anchors.bottomMargin: 24
+        anchors.bottomMargin: 26
         spacing: 0
 
-        GroupLabel { Layout.topMargin: 0; text: "API key" }
+        GroupBox {
+            Item {
+                Layout.fillWidth: true
+                implicitHeight: heroRow.implicitHeight + 32
+
+                RowLayout {
+                    id: heroRow
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    spacing: 16
+
+                    Rectangle {
+                        Layout.preferredWidth: 40
+                        Layout.preferredHeight: 40
+                        Layout.alignment: Qt.AlignVCenter
+                        radius: Theme.ui.radius.sm
+                        color: Colors.raised
+                        border.width: 1
+                        border.color: Colors.hairHot
+
+                        MaterialSymbol {
+                            anchors.centerIn: parent
+                            icon: "auto_awesome"
+                            iconRole: "lg"
+                            fontColor: Colors.fgSurface
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: 1
+
+                        StyledText {
+                            Layout.fillWidth: true
+                            role: "heading"
+                            text: "Gemini"
+                        }
+
+                        StyledText {
+                            Layout.fillWidth: true
+                            role: "caption"
+                            text: "Opens from the bar's AI button"
+                        }
+                    }
+
+                    Chip {
+                        Layout.alignment: Qt.AlignVCenter
+                        text: root.keyStatus.text
+                        variant: root.keyStatus.variant
+                    }
+                }
+            }
+        }
+
+        GroupLabel { text: "API key" }
 
         GroupBox {
             NoteRow {
@@ -84,26 +173,25 @@ Flickable {
                 sub: "Unlock the login keyring to use your API key"
             }
 
-            RowLayout {
+            RowFrame {
                 visible: Secrets.ready
-                Layout.fillWidth: true
-                Layout.margins: 12
-                spacing: 8
+                gap: 8
 
-                StyledTextField {
+                Field {
                     id: keyField
                     Layout.fillWidth: true
-                    Layout.alignment: Qt.AlignVCenter
+                    Layout.minimumWidth: 0
                     echoMode: revealBtn.on ? TextInput.Normal : TextInput.Password
                     text: Gemini.apiKey
                     enabled: !Gemini.keyLoading
-                    placeholderText: "AIza…"
+                    placeholderText: "Paste your Gemini API key"
                     onEditingFinished: root.saveKey(text)
                 }
 
-                IconBtn {
-                    sym: "content_paste"
-                    onClicked: {
+                CloseButton {
+                    outlined: true
+                    icon: "content_paste"
+                    onActivated: {
                         keyField.forceActiveFocus();
                         keyField.selectAll();
                         keyField.paste();
@@ -111,37 +199,41 @@ Flickable {
                     }
                 }
 
-                IconBtn {
+                CloseButton {
                     id: revealBtn
-                    sym: on ? "visibility_off" : "visibility"
-                    onClicked: on = !on
+                    property bool on: false
+                    outlined: true
+                    icon: on ? "visibility_off" : "visibility"
+                    onActivated: on = !on
                 }
             }
 
-            Text {
+            StyledText {
                 id: keyError
                 visible: text.length > 0
                 Layout.fillWidth: true
                 Layout.leftMargin: 14
                 Layout.rightMargin: 14
                 Layout.bottomMargin: 10
+                role: "caption"
                 text: ""
                 color: Colors.error
-                font.family: Theme.font.family.inter
-                font.pixelSize: Theme.font.size.caption
                 wrapMode: Text.WordWrap
+                maximumLineCount: 3
             }
         }
 
         GroupLabel { text: "Model" }
 
         GroupBox {
-            StyledTextField {
-                Layout.fillWidth: true
-                Layout.margins: 12
-                text: Preferences.geminiModel
-                placeholderText: "gemini-2.5-flash"
-                onEditingFinished: Preferences.setGeminiModel(text)
+            RowFrame {
+                Field {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: Preferences.geminiModel
+                    placeholderText: "gemini-2.5-flash"
+                    onEditingFinished: Preferences.setGeminiModel(text)
+                }
             }
         }
 
@@ -157,17 +249,36 @@ Flickable {
                 onMoved: v => Preferences.setGeminiTemperature(v * 2)
             }
 
-            StyledTextField {
-                Layout.fillWidth: true
-                Layout.margins: 12
-                text: Preferences.geminiMaxTokens > 0 ? Preferences.geminiMaxTokens : ""
-                placeholderText: "Max output tokens (blank = default)"
-                inputMethodHints: Qt.ImhDigitsOnly
-                validator: IntValidator {
-                    bottom: 0
-                    top: 1000000
+            RowFrame {
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    spacing: 1
+
+                    StyledText {
+                        Layout.fillWidth: true
+                        role: "bodyStrong"
+                        text: "Max tokens"
+                    }
+
+                    StyledText {
+                        Layout.fillWidth: true
+                        role: "caption"
+                        text: "Empty = model default"
+                    }
                 }
-                onEditingFinished: Preferences.setGeminiMaxTokens(parseInt(text) || 0)
+
+                Field {
+                    Layout.preferredWidth: 120
+                    text: Preferences.geminiMaxTokens > 0 ? Preferences.geminiMaxTokens : ""
+                    placeholderText: "default"
+                    inputMethodHints: Qt.ImhDigitsOnly
+                    validator: IntValidator {
+                        bottom: 0
+                        top: 1000000
+                    }
+                    onEditingFinished: Preferences.setGeminiMaxTokens(parseInt(text) || 0)
+                }
             }
         }
 
@@ -175,7 +286,8 @@ Flickable {
 
         GroupBox {
             ToggleRow {
-                label: "Web search (Google grounding)"
+                label: "Web search"
+                sub: "Google grounding"
                 checked: Preferences.geminiWebSearch
                 onToggled: Preferences.setGeminiWebSearch(!Preferences.geminiWebSearch)
             }
@@ -184,12 +296,50 @@ Flickable {
         GroupLabel { text: "System prompt" }
 
         GroupBox {
-            StyledTextField {
-                Layout.fillWidth: true
-                Layout.margins: 12
-                text: Preferences.geminiSystemPrompt
-                placeholderText: "Optional instruction for every reply"
-                onEditingFinished: Preferences.setGeminiSystemPrompt(text)
+            RowFrame {
+                StyledTextArea {
+                    id: promptArea
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.alignment: Qt.AlignVCenter
+                    text: Preferences.geminiSystemPrompt
+                    placeholderText: "Optional instruction for every reply"
+                    onSubmitted: promptArea.save()
+
+                    function save(): void {
+                        if (promptArea.text !== Preferences.geminiSystemPrompt)
+                            Preferences.setGeminiSystemPrompt(promptArea.text);
+                    }
+                    Component.onDestruction: promptArea.save()
+
+                    baseHeight: 30
+                    maxHeight: baseHeight + 2 * promptFm.height
+                    radius: Theme.ui.radius.sm
+                    color: Colors.raised
+                    border.width: 1
+                    border.color: textArea.activeFocus ? Colors.lineOn : Colors.hairHot
+                    textArea.leftPadding: 10
+                    textArea.rightPadding: 10
+                    textArea.selectionColor: Colors.hairHot
+                    textArea.selectedTextColor: Colors.fgSurface
+
+                    FontMetrics { id: promptFm; font: promptArea.textArea.font }
+
+                    Connections {
+                        target: promptArea.textArea
+                        function onEditingFinished(): void {
+                            promptArea.save();
+                        }
+                    }
+
+                    Connections {
+                        target: GlobalStates
+                        function onControlCenterOpenChanged(): void {
+                            if (!GlobalStates.controlCenterOpen)
+                                promptArea.save();
+                        }
+                    }
+                }
             }
         }
     }

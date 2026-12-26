@@ -27,11 +27,16 @@ Column {
             height: Theme.ui.mainBarTickHeight
 
             Rectangle {
-                anchors.fill: parent
+                readonly property int grow: slot.current ? 4 : 0
+                x: -grow / 2
+                width: parent.width + grow
+                height: parent.height
                 radius: Theme.ui.mainBarTickRadius
                 color: Colors.barAccent
-                opacity: slot.current ? 1.0 : (hit.containsMouse ? 0.7 : (slot.occ ? 0.4 : 0.14))
+                opacity: slot.current ? 1.0 : (hit.containsMouse ? 0.9 : (slot.occ ? 0.8 : 0.5))
                 Behavior on opacity { NumberAnimation { duration: Theme.anim.durations.xs * 0.75 } }
+                Behavior on width { NumberAnimation { duration: Theme.anim.durations.xs * 0.75; easing.type: Easing.OutCubic } }
+                Behavior on x { NumberAnimation { duration: Theme.anim.durations.xs * 0.75; easing.type: Easing.OutCubic } }
             }
 
             MouseArea {

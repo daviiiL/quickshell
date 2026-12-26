@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.common
 import qs.services
+import qs.widgets
 
 Item {
     id: root
@@ -24,18 +25,17 @@ Item {
             running: GlobalStates.leftPanelOpen
         }
 
-        Text {
+        StyledText {
             anchors {
                 left: parent.left
                 top: parent.top
                 leftMargin: 18
                 topMargin: 16
             }
-            text: "◆ GEMINI"
+            role: "caption"
+            caps: true
+            text: "◆ Gemini"
             color: Colors.inkDimmer
-            font.family: Theme.font.family.inter_medium
-            font.pixelSize: Theme.font.size.xs
-            font.letterSpacing: 3.0
         }
 
         Rectangle {

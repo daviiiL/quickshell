@@ -33,8 +33,9 @@ Scope {
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
             anchors { top: true; left: true; right: true }
-            implicitHeight: 56 + 24
+            implicitHeight: 56 + 24 + 24
             exclusiveZone: 0
+            mask: Region { item: pill }
             color: "transparent"
 
             Item {

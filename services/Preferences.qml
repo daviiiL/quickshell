@@ -37,7 +37,7 @@ Singleton {
     property string legacyGeminiApiKey: ""
     readonly property string homeDir: Quickshell.env("HOME")
     readonly property string preferenceCacheFile: root.homeDir + "/.cache/quickshell_preferences.json"
-    readonly property string defaultWallpaperPath: `${homeDir}/.config/quickshell/assets/default_paper.jpg`
+    readonly property string defaultWallpaperPath: Quickshell.shellPath("assets/default_paper.jpg")
     property bool isLoaded: false
 
     function setDarkMode(on: bool): void {

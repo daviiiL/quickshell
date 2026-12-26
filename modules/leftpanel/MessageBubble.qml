@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import qs.common
+import qs.widgets
 
 Item {
     id: root
@@ -38,7 +39,7 @@ Item {
             height: parent.height - 16
             radius: 1
             color: root.isError ? Colors.error : Colors.primary
-            opacity: 0.5
+            opacity: 0.8
         }
 
         ColumnLayout {
@@ -50,27 +51,26 @@ Item {
             anchors.rightMargin: 12
             spacing: 3
 
-            Text {
+            StyledText {
+                role: "caption"
+                caps: true
                 text: root.mine ? "you" : root.isError ? "error" : "gemini"
                 color: root.isError ? Colors.error : Colors.inkDimmer
-                font.family: Theme.font.family.inter
-                font.pixelSize: Theme.font.size.xs
-                font.letterSpacing: 1.6
-                font.capitalization: Font.AllUppercase
             }
 
-            Text {
+            StyledText {
                 id: label
                 Layout.fillWidth: true
+                role: "body"
                 text: root.text + (root.streaming ? " ▍" : "")
                 textFormat: (root.mine || root.isError) ? Text.PlainText : Text.MarkdownText
                 color: Colors.fgSurface
                 linkColor: Colors.primary
                 onLinkActivated: link => Qt.openUrlExternally(link)
                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                font.family: Theme.font.family.inter
-                font.pixelSize: Theme.font.size.md
-                lineHeight: 1.35
+                maximumLineCount: 2147483647
+                elide: Text.ElideNone
+                tooltipWhenTruncated: false
             }
         }
     }

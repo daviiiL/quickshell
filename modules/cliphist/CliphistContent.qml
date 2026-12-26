@@ -68,16 +68,14 @@ Item {
         }
     }
 
-    component FooterLabel: Text {
-        font.family: Theme.font.family.inter_medium
-        font.pixelSize: Theme.font.size.caption
-        font.letterSpacing: Theme.font.tracking.none
-        color: Qt.alpha(Colors.fgSurface, 0.42)
+    component FooterLabel: StyledText {
+        role: "caption"
+        color: Colors.inkDimmer
     }
 
     component FooterKbd: Rectangle {
         property string label: ""
-        Layout.preferredHeight: 18
+        Layout.preferredHeight: Math.max(18, kbdText.implicitHeight + 2)
         Layout.minimumWidth: 18
         Layout.preferredWidth: Math.max(18, kbdText.implicitWidth + 10)
         Layout.alignment: Qt.AlignVCenter
@@ -86,13 +84,12 @@ Item {
         border.width: 1
         border.color: Colors.hair
 
-        Text {
+        StyledText {
             id: kbdText
             anchors.centerIn: parent
+            role: "caption"
             text: parent.label
-            font.family: Theme.font.family.inter_medium
-            font.pixelSize: Theme.font.size.caption
-            color: Qt.alpha(Colors.fgSurface, 0.56)
+            color: Colors.inkDim
         }
     }
 
@@ -115,11 +112,11 @@ Item {
                 spacing: 14
 
                 MaterialSymbol {
-                    Layout.preferredWidth: 20
+                    Layout.preferredWidth: Math.max(20, Theme.font.icons.lg)
                     Layout.alignment: Qt.AlignVCenter
                     horizontalAlignment: Text.AlignHCenter
                     icon: "search"
-                    iconSize: 16
+                    iconRole: "lg"
                     fontColor: Qt.alpha(Colors.fgSurface, 0.56)
                 }
 
@@ -130,12 +127,11 @@ Item {
                     Layout.alignment: Qt.AlignVCenter
 
                     placeholderText: "search clipboard history…"
-                    placeholderTextColor: Qt.alpha(Colors.fgSurface, 0.30)
+                    placeholderTextColor: Colors.inkDimmer
                     color: Colors.fgSurface
                     selectionColor: Colors.hairHot
                     selectedTextColor: Colors.fgSurface
-                    font.family: Theme.font.family.inter
-                    font.pixelSize: Theme.font.size.xl
+                    font: Theme.font.fonts.title
 
                     padding: 0
                     leftPadding: 0
@@ -312,18 +308,17 @@ Item {
                 }
             }
 
-            Text {
+            StyledText {
                 id: emptyText
                 anchors.centerIn: parent
+                width: Math.min(implicitWidth, parent.width - 36)
+                role: "body"
                 visible: Cliphist.count === 0
                 text: {
                     if (!Cliphist.available) return "Cliphist not installed";
                     if (Cliphist.query.length > 0) return `No match for "${Cliphist.query}"`;
                     return "No clipboard history yet";
                 }
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.body
-                font.letterSpacing: Theme.font.tracking.none
                 color: Colors.inkDimmer
                 horizontalAlignment: Text.AlignHCenter
             }
@@ -335,7 +330,7 @@ Item {
 
             Rectangle {
                 anchors.fill: parent
-                color: Colors.surfaceContainerLowest
+                color: Colors.raisedSide
             }
 
             Rectangle {

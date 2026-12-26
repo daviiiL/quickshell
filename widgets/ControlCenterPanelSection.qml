@@ -32,18 +32,12 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.ui.padding.md
 
-        Text {
-            text: root.title
-            font {
-                pixelSize: Theme.font.size.xxl
-                family: Theme.font.family.inter_bold
-                weight: Font.Bold
-            }
-            color: root.titleColor
-        }
-
-        Item {
+        StyledText {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            role: "title"
+            text: root.title
+            color: root.titleColor
         }
 
         StyledSwitchButton {
@@ -67,7 +61,7 @@ ColumnLayout {
 
             MaterialSymbol {
                 icon: root.connectionIcon
-                iconSize: Theme.font.size.xxl
+                iconRole: "xl"
                 fontColor: root.accentColor
                 Layout.alignment: Qt.AlignVCenter
             }
@@ -77,20 +71,18 @@ ColumnLayout {
                 Layout.fillHeight: true
                 spacing: 2
 
-                Text {
+                StyledText {
+                    Layout.fillWidth: true
                     Layout.alignment: Qt.AlignVCenter
+                    role: "heading"
                     text: root.connectionTitle
-                    font {
-                        pixelSize: Theme.font.size.lg
-                        family: Theme.font.family.inter_medium
-                        weight: Font.Medium
-                    }
                     color: root.titleColor
                 }
 
-                Text {
+                StyledText {
+                    Layout.fillWidth: true
+                    role: "body"
                     text: root.connectionSubtitle
-                    font.pixelSize: Theme.font.size.sm
                     color: root.subtitleColor
                 }
             }
@@ -102,7 +94,7 @@ ColumnLayout {
             MaterialSymbol {
                 Layout.alignment: Qt.AlignVCenter
                 icon: "check"
-                iconSize: Theme.font.size.xl
+                iconRole: "xl"
                 fontColor: root.accentColor
             }
         }

@@ -26,6 +26,7 @@ ShellRoot {
         function toggle(): void { GlobalStates.toggleDarkMode(); }
         function dark():   void { GlobalStates.darkMode = true; }
         function light():  void { GlobalStates.darkMode = false; }
+        function fontOffset(n: int): void { Preferences.setFontOffset(n); }
     }
 
     IpcHandler {
@@ -69,7 +70,7 @@ ShellRoot {
                 WallpaperPicker {}
                 CliphistOverlay {}
                 KeybindHintsOverlay {}
-                PopupSurface {}
+                NotificationPopupWindow {}
             }
         }
     }

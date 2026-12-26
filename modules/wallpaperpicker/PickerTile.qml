@@ -25,8 +25,8 @@ Item {
         width: parent.width - 16
         height: 100
         radius: Theme.ui.radius.md
-        color: root.hot && !root.selected ? Colors.surfaceContainerHigh : Colors.surfaceContainerLow
-        border.color: root.selected ? Colors.barAccent : (root.hot ? Colors.hairHot : Colors.hair)
+        color: root.hot && !root.selected ? Colors.wellHot : Colors.well
+        border.color: root.selected ? Colors.barAccent : (root.hot ? Colors.hairHot : Colors.line)
         border.width: root.selected ? 2 : Theme.ui.mainBarHairWidth
         clip: true
 
@@ -54,45 +54,42 @@ Item {
             anchors.centerIn: parent
             visible: root.isDir || thumb.status === Image.Error
             icon: root.isDir ? "folder" : "broken_image"
-            iconSize: 28
+            iconRole: "xxl"
             fontColor: root.isDir ? Colors.inkDim : Colors.inkFaint
             fill: root.isDir ? 1 : 0
         }
 
         Rectangle {
             visible: root.selected
-            width: 18
-            height: 18
-            radius: 9
+            width: Math.max(18, Theme.font.icons.sm + 2)
+            height: width
+            radius: width / 2
             anchors.top: parent.top
             anchors.right: parent.right
             anchors.margins: 6
             color: Colors.barAccent
-            border.color: Colors.panelBg
+            border.color: Colors.raised
             border.width: 1.5
 
             MaterialSymbol {
                 anchors.centerIn: parent
                 icon: "check"
-                iconSize: 12
-                fontColor: Colors.panelBg
+                iconRole: "sm"
+                fontColor: Colors.raised
             }
         }
     }
 
-    Text {
+    StyledText {
         anchors.top: frame.bottom
         anchors.topMargin: 7
         anchors.left: frame.left
         anchors.right: frame.right
+        role: root.selected ? "label" : "caption"
         horizontalAlignment: Text.AlignHCenter
         text: root.fileName
         color: root.selected ? Colors.fgSurface : (root.isDir ? Colors.inkDim : Colors.inkDimmer)
-        font.family: root.selected ? Theme.font.family.inter_medium : Theme.font.family.inter
-        font.pixelSize: Theme.font.size.caption
-        font.weight: root.selected ? Font.Medium : Font.Normal
         elide: Text.ElideMiddle
-        maximumLineCount: 1
     }
 
     MouseArea {

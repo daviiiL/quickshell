@@ -4,6 +4,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import qs.common
+import "TypeScale.js" as TS
 
 Singleton {
     id: root
@@ -44,9 +45,44 @@ Singleton {
     }
 
     component ThemeFont: QtObject {
+        id: themeFont
+
         readonly property FontFamily family: FontFamily {}
-        readonly property FontSize size: FontSize {}
+        readonly property FontSize size: FontSize { rem: themeFont.rem }
         readonly property FontTracking tracking: FontTracking {}
+
+        readonly property int rem: TS.remFor(GlobalStates.fontOffset)
+
+        readonly property var roles: {
+            const r = themeFont.rem;
+            const out = {};
+            for (const name in TS.ROLES)
+                out[name] = TS.metrics(name, r);
+            return out;
+        }
+
+        readonly property var fonts: {
+            const fam = themeFont.family.inter;
+            const out = {};
+            for (const name in themeFont.roles) {
+                const m = themeFont.roles[name];
+                out[name] = Qt.font({
+                    family: fam,
+                    pixelSize: m.px,
+                    weight: m.weight === 500 ? Font.Medium : Font.Normal,
+                    letterSpacing: m.letterSpacing
+                });
+            }
+            return out;
+        }
+
+        readonly property var icons: {
+            const r = themeFont.rem;
+            const out = {};
+            for (const name in TS.ICON_ROLES)
+                out[name] = TS.iconPx(name, r);
+            return out;
+        }
     }
 
     component ThemeStyle: QtObject {
@@ -140,13 +176,13 @@ Singleton {
     }
 
     component FontSize: QtObject {
-        readonly property int offset: GlobalStates.fontOffset
+        required property int rem
 
-        readonly property int caption:   11 + offset
-        readonly property int body:      13 + offset
-        readonly property int bodyLarge: 15 + offset
-        readonly property int title:     20 + offset
-        readonly property int display:   28 + offset
+        readonly property int caption:   TS.metrics("caption", rem).px
+        readonly property int body:      TS.metrics("body", rem).px
+        readonly property int bodyLarge: TS.metrics("heading", rem).px
+        readonly property int title:     TS.metrics("title", rem).px
+        readonly property int display:   TS.metrics("display", rem).px
 
         // Aliases for one release; delete once no call site uses them.
         readonly property int xxs: caption

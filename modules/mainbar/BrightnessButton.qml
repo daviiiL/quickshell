@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import qs.common
 import qs.services
+import qs.widgets
 
 MainBarButton {
     id: root
@@ -14,10 +15,10 @@ MainBarButton {
                                     ? Brightness.brightness / 100
                                     : 0.72
 
-    readonly property string iconSource: {
-        if (root.level < 0.15) return Icons.brightness1;
-        if (root.level < 0.55) return Icons.brightness2;
-        return Icons.brightness3;
+    readonly property string iconName: {
+        if (root.level < 0.15) return "brightness-1";
+        if (root.level < 0.55) return "brightness-2";
+        return "brightness-3";
     }
 
     readonly property string srcId: "brightness"
@@ -33,24 +34,22 @@ MainBarButton {
         }
     }
 
-    Image {
+    TintedIcon {
         Layout.preferredWidth:  Theme.ui.mainBarIconSize
         Layout.preferredHeight: Theme.ui.mainBarIconSize
-        source: root.iconSource
-        sourceSize.width: Theme.ui.mainBarIconSize * 2
-        sourceSize.height: Theme.ui.mainBarIconSize * 2
-        smooth: true
-        opacity: root.hovered ? 1.0 : 0.56
-        Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.InOutQuad } }
+        name: root.iconName
+        color: root.hovered ? Colors.fgSurface : Colors.inkDim
+        Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.InOutQuad } }
     }
 
-    Text {
+    TextMetrics { id: pctMetrics; font: Theme.font.fonts.bodyStrong; text: "100%" }
+
+    StyledText {
+        role: "bodyStrong"
+        tooltipWhenTruncated: false
         text: Math.round(root.level * 100) + "%"
         color: root.hovered ? Colors.fgSurface : Colors.inkDim
-        font.family: Theme.font.family.inter_medium
-        font.weight: Font.Medium
-        font.pixelSize: Theme.font.size.sm
-        Layout.preferredWidth: 40
+        Layout.preferredWidth: Math.max(40, Math.ceil(pctMetrics.advanceWidth))
         horizontalAlignment: Text.AlignRight
     }
 }

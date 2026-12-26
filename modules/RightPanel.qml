@@ -52,16 +52,29 @@ Scope {
                 right: true
             }
 
-            implicitWidth: Theme.ui.sidePanelWidth
+            readonly property int shadowRoom: 60
+            implicitWidth: Theme.ui.sidePanelWidth + shadowRoom
+            mask: Region { item: maskArea }
             exclusiveZone: 0
             visible: GlobalStates.rightPanelOpen || slideAnim.running || fadeAnim.running
 
             color: "transparent"
 
-            Rectangle {
+            Item {
+                id: maskArea
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                width: Theme.ui.sidePanelWidth
+            }
+
+            PopupSurface {
                 id: panelSurface
-                anchors.fill: parent
-                color: Colors.panelBg
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                width: Theme.ui.sidePanelWidth
+                dockedEdge: "right"
                 focus: true
 
                 opacity: GlobalStates.rightPanelOpen ? 1 : 0
@@ -80,7 +93,7 @@ Scope {
 
                 transform: Translate {
                     id: slideT
-                    x: GlobalStates.rightPanelOpen ? 0 : Theme.ui.sidePanelWidth
+                    x: GlobalStates.rightPanelOpen ? 0 : Theme.ui.sidePanelWidth + root.shadowRoom
 
                     Behavior on x {
                         NumberAnimation {
@@ -91,54 +104,29 @@ Scope {
                     }
                 }
 
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    height: Theme.ui.mainBarHairWidth
-                    color: Colors.hair
-                }
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    width: 180
-                    height: Theme.ui.mainBarHairWidth
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: Qt.alpha(Colors.barAccent, 0.55) }
-                        GradientStop { position: 1.0; color: "transparent" }
-                    }
-                }
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    width: Theme.ui.mainBarHairWidth
-                    color: Colors.hair
-                }
-
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.topMargin: Theme.ui.mainBarHairWidth
+                    anchors.leftMargin: 1
                     spacing: 0
 
                     Header {
-                        userName: "davidas"
+                        userName: Quickshell.env("USER") ?? "unknown"
                     }
 
-                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: Theme.ui.mainBarHairWidth; color: Colors.hair }
+                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: Theme.ui.mainBarHairWidth; color: Colors.line }
 
                     QuickToggles {}
 
-                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: Theme.ui.mainBarHairWidth; color: Colors.hair }
+                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: Theme.ui.mainBarHairWidth; color: Colors.line }
 
                     BrightnessSection {}
 
-                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: Theme.ui.mainBarHairWidth; color: Colors.hair }
+                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: Theme.ui.mainBarHairWidth; color: Colors.line }
 
                     SoundSection {}
 
-                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: Theme.ui.mainBarHairWidth; color: Colors.hair }
+                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: Theme.ui.mainBarHairWidth; color: Colors.line }
 
                     NotificationCenter {
                         Layout.fillWidth: true

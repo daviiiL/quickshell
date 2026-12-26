@@ -17,15 +17,15 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: Colors.surfaceContainerLowest
+        color: Colors.raisedSide
     }
 
      ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: 18
         anchors.rightMargin: 18
-        anchors.topMargin: Theme.font.size.sm
-        anchors.bottomMargin: Theme.font.size.md
+        anchors.topMargin: Theme.font.rem
+        anchors.bottomMargin: Math.round(Theme.font.rem * 8 / 7)
         spacing: 8
         visible: !!root.entry
 
@@ -33,8 +33,10 @@ Item {
             Layout.fillWidth: true
             spacing: 0
 
-            Text {
+            StyledText {
                 Layout.alignment: Qt.AlignVCenter
+                role: "caption"
+                caps: true
                 text: {
                     const t = (root.entry?.type ?? "TXT").toUpperCase();
                     const len = root.decodedText
@@ -43,20 +45,15 @@ Item {
                     return `${t} · ${len} chars`;
                 }
                 color: Colors.inkDimmer
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.caption
-                font.letterSpacing: Theme.font.tracking.caps
             }
 
             Item { Layout.fillWidth: true; Layout.preferredHeight: 1 }
 
-            Text {
+            StyledText {
                 Layout.alignment: Qt.AlignVCenter
+                role: "caption"
                 text: root.entry ? "#" + root.entry.id : ""
                 color: Colors.inkDimmer
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.caption
-                font.letterSpacing: Theme.font.tracking.none
             }
         }
 
@@ -69,9 +66,10 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             interactive: bodyText.implicitHeight > height
 
-            Text {
+            StyledText {
                 id: bodyText
                 width: parent.width
+                role: "body"
                 text: {
                     if (root.entry?.type === "img") return "[binary content]";
                     if (root.decodedText.length === 0) return "DECODING…";
@@ -80,9 +78,11 @@ Item {
                 textFormat: Text.StyledText
                 color: Colors.fgSurface
                 font.family: "JetBrains Mono"
-                font.pixelSize: Theme.font.size.sm
-                lineHeight: 1.5
                 wrapMode: Text.WrapAnywhere
+                maximumLineCount: 2147483647
+                elide: Text.ElideNone
+                verticalAlignment: Text.AlignTop
+                tooltipWhenTruncated: false
             }
         }
 
@@ -117,7 +117,7 @@ Item {
         Layout.preferredHeight: 24
         implicitWidth: chipRow.implicitWidth + 18
         radius: Theme.ui.radius.sm
-        color: chipMouse.containsMouse ? Colors.surfaceContainerLow : "transparent"
+        color: chipMouse.containsMouse ? Colors.wellHot : "transparent"
         border.width: 1
         border.color: chip.danger && chipMouse.containsMouse
             ? Colors.error
@@ -133,21 +133,19 @@ Item {
 
             MaterialSymbol {
                 icon: chip.icon
-                iconSize: 12
+                iconRole: "sm"
                 fontColor: chip.danger && chipMouse.containsMouse
                     ? Colors.error
                     : (chipMouse.containsMouse ? Colors.fgSurface : Colors.inkDim)
                 colorAnimated: true
             }
 
-            Text {
+            StyledText {
+                role: "caption"
                 text: chip.label
                 color: chip.danger && chipMouse.containsMouse
                     ? Colors.error
                     : (chipMouse.containsMouse ? Colors.fgSurface : Colors.inkDim)
-                font.family: Theme.font.family.inter_medium
-                font.pixelSize: Theme.font.size.caption
-                font.letterSpacing: Theme.font.tracking.none
             }
         }
 

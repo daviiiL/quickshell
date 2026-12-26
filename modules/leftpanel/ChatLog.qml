@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.common
 import qs.services
+import qs.widgets
 
 ListView {
     id: root
@@ -26,16 +27,15 @@ ListView {
 
     onContentHeightChanged: Qt.callLater(root.positionViewAtEnd)
 
-    Text {
+    StyledText {
         anchors.centerIn: parent
         visible: root.count === 0
         width: parent.width - 64
+        role: "body"
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
+        maximumLineCount: 4
         text: "Ask Gemini anything.\nThis conversation clears when the panel closes."
-        color: Colors.inkFaint
-        font.family: Theme.font.family.inter
-        font.pixelSize: Theme.font.size.sm
-        lineHeight: 1.4
+        color: Colors.inkDimmer
     }
 }

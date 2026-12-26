@@ -47,22 +47,21 @@ Scope {
 
             component FooterKbd: Rectangle {
                 property string label: ""
-                Layout.preferredHeight: 18
+                Layout.preferredHeight: Math.max(18, kbdText.implicitHeight + 2)
                 Layout.minimumWidth: 18
                 Layout.preferredWidth: Math.max(18, kbdText.implicitWidth + 10)
                 Layout.alignment: Qt.AlignVCenter
                 radius: 3
                 color: "transparent"
                 border.width: 1
-                border.color: Colors.hair
+                border.color: Colors.line
 
-                Text {
+                StyledText {
                     id: kbdText
                     anchors.centerIn: parent
+                    role: "caption"
                     text: parent.label
-                    font.family: Theme.font.family.inter_medium
-                    font.pixelSize: Theme.font.size.caption
-                    color: Qt.alpha(Colors.fgSurface, 0.56)
+                    color: Colors.inkDim
                 }
             }
 
@@ -98,7 +97,7 @@ Scope {
             // dropping blur later is a one-line change.
             Rectangle {
                 anchors.fill: parent
-                color: "#00000059"
+                color: Qt.rgba(0, 0, 0, 0.60)
                 layer.enabled: true
                 layer.effect: MultiEffect {
                     blurEnabled: true
@@ -107,23 +106,20 @@ Scope {
                 }
             }
 
-            Rectangle {
+            PopupSurface {
                 id: contentRect
 
                 property bool searchFieldVisible: false
 
                 width: 560
-                implicitHeight: contentColumn.implicitHeight
+                implicitHeight: contentColumn.implicitHeight + 2
 
                 anchors.top: parent.top
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.topMargin: parent.height / 4
 
-                color: Colors.surfaceContainerLowest
                 radius: Theme.ui.radius.sm
-                border.width: 1
-                border.color: Colors.hair
-                clip: true
+                floating: true
 
                 scale: panel.visible ? 1 : 0.92
                 opacity: panel.visible ? 1 : 0
@@ -178,305 +174,287 @@ Scope {
                     onPressed: searchField.forceActiveFocus()
                 }
 
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    width: 180
-                    height: 1
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: Qt.alpha(Colors.barAccent, 0.55) }
-                        GradientStop { position: 1.0; color: Qt.alpha(Colors.barAccent, 0.0) }
-                    }
-                }
+                Item {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    clip: true
 
-                ColumnLayout {
-                    id: contentColumn
-                    width: parent.width
-                    spacing: 0
+                    ColumnLayout {
+                        id: contentColumn
+                        width: parent.width
+                        spacing: 0
 
-                    Item {
-                        id: searchFieldContainer
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: searchRow.implicitHeight + 36
+                        Item {
+                            id: searchFieldContainer
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: searchRow.implicitHeight + 36
 
-                        opacity: contentRect.searchFieldVisible ? 1 : 0
-                        transform: Translate {
-                            y: contentRect.searchFieldVisible ? 0 : 10
+                            opacity: contentRect.searchFieldVisible ? 1 : 0
+                            transform: Translate {
+                                y: contentRect.searchFieldVisible ? 0 : 10
 
-                            Behavior on y {
-                                NumberAnimation {
-                                    duration: Theme.anim.durations.xs * 1.2
-                                    easing.type: Easing.OutCubic
-                                }
-                            }
-                        }
-
-                        Behavior on opacity {
-                            NumberAnimation {
-                                duration: Theme.anim.durations.xs * 1.2
-                                easing.type: Easing.OutQuad
-                            }
-                        }
-
-                        RowLayout {
-                            id: searchRow
-                            anchors.fill: parent
-                            anchors.leftMargin: 18
-                            anchors.rightMargin: 18
-                            anchors.topMargin: 18
-                            anchors.bottomMargin: 18
-                            spacing: 14
-
-                            MaterialSymbol {
-                                Layout.preferredWidth: 20
-                                Layout.alignment: Qt.AlignVCenter
-                                icon: "search"
-                                iconSize: 16
-                                fontColor: Qt.alpha(Colors.fgSurface, 0.56)
-                                horizontalAlignment: Text.AlignHCenter
-                            }
-
-                            TextField {
-                                id: searchField
-
-                                Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignVCenter
-
-                                placeholderText: "search applications…"
-                                placeholderTextColor: Qt.alpha(Colors.fgSurface, 0.30)
-                                color: Colors.fgSurface
-                                selectionColor: Colors.hairHot
-                                selectedTextColor: Colors.fgSurface
-                                font.family: Theme.font.family.inter
-                                font.pixelSize: Theme.font.size.xl
-
-                                padding: 0
-                                leftPadding: 0
-                                rightPadding: 0
-                                topPadding: 0
-                                bottomPadding: 0
-
-                                background: Item {}
-
-                                onTextChanged: {
-                                    AppLauncher.query = text;
-                                    resultsList.currentIndex = 0;
-                                }
-
-                                Keys.onPressed: event => {
-                                    if (event.key === Qt.Key_Down && resultsList.count > 0) {
-                                        resultsList.forceActiveFocus();
-                                        resultsList.currentIndex = 0;
-                                        event.accepted = true;
-                                    } else if (event.key === Qt.Key_Up) {
-                                        event.accepted = true;
-                                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                                        if (resultsList.count > 0) {
-                                            const item = AppLauncher.results[resultsList.currentIndex] ?? AppLauncher.results[0];
-                                            if (item && item.execute) {
-                                                panel.closeAppLauncher();
-                                                Qt.callLater(() => item.execute());
-                                            }
-                                        }
-                                        event.accepted = true;
-                                    } else if (event.key === Qt.Key_Escape) {
-                                        if (searchField.text.length > 0) {
-                                            searchField.text = "";
-                                            AppLauncher.query = "";
-                                        } else {
-                                            panel.closeAppLauncher();
-                                        }
-                                        event.accepted = true;
+                                Behavior on y {
+                                    NumberAnimation {
+                                        duration: Theme.anim.durations.xs * 1.2
+                                        easing.type: Easing.OutCubic
                                     }
                                 }
                             }
 
-
-                        }
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            height: 1
-                            color: Colors.hair
-                            visible: AppLauncher.query.length >= 1
-                        }
-                    }
-
-                    ListView {
-                        id: resultsList
-
-                        visible: AppLauncher.query.length >= 1 && resultsList.count > 0
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: visible
-                            ? Math.min(contentHeight, Math.round(panel.height * 0.52))
-                            : 0
-                        clip: true
-                        spacing: 0
-                        boundsBehavior: Flickable.StopAtBounds
-                        currentIndex: 0
-
-                        model: ScriptModel {
-                            values: AppLauncher.results
-                        }
-
-                        delegate: AppLauncherItem {
-                            required property var modelData
-
-                            width: resultsList.width
-                            item: modelData
-                            query: AppLauncher.query
-                            currentParentIndex: resultsList.currentIndex
-                        }
-
-                        Keys.onPressed: event => {
-                            if (event.key === Qt.Key_Up) {
-                                if (resultsList.currentIndex <= 0) {
-                                    // Up at index 0 returns focus to the TextField.
-                                    searchField.forceActiveFocus();
-                                    event.accepted = true;
-                                } else {
-                                    resultsList.currentIndex -= 1;
-                                    event.accepted = true;
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: Theme.anim.durations.xs * 1.2
+                                    easing.type: Easing.OutQuad
                                 }
-                            } else if (event.key === Qt.Key_Down) {
-                                if (resultsList.currentIndex >= resultsList.count - 1) {
-                                    resultsList.currentIndex = 0;
-                                    event.accepted = true;
-                                } else {
-                                    resultsList.currentIndex += 1;
-                                    event.accepted = true;
-                                }
-                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                                const item = AppLauncher.results[resultsList.currentIndex];
-                                if (item && item.execute) {
-                                    panel.closeAppLauncher();
-                                    Qt.callLater(() => item.execute());
-                                }
-                                event.accepted = true;
-                            } else if (event.key === Qt.Key_Escape) {
-                                if (searchField.text.length > 0) {
-                                    searchField.text = "";
-                                    AppLauncher.query = "";
-                                    searchField.forceActiveFocus();
-                                } else {
-                                    panel.closeAppLauncher();
-                                }
-                                event.accepted = true;
-                            } else if (event.text.length > 0) {
-                                // Typing while list is focused — route back to the field
-                                searchField.forceActiveFocus();
-                                searchField.text += event.text;
-                                event.accepted = true;
                             }
-                        }
-                    }
-
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: visible ? 30 + noMatchText.implicitHeight + 30 : 0
-                        visible: AppLauncher.query.length >= 1 && resultsList.count === 0
-
-                        Text {
-                            id: noMatchText
-                            anchors.centerIn: parent
-                            text: `No results for "${AppLauncher.query || ""}"`
-                            font.family: Theme.font.family.inter_medium
-                            font.pixelSize: Theme.font.size.body
-                            font.letterSpacing: Theme.font.tracking.none
-                            color: Qt.alpha(Colors.fgSurface, 0.42)
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-                    }
-
-                    Item {
-                        id: footer
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: visible ? footerRow.implicitHeight + 20 : 0
-
-                        visible: !(AppLauncher.query.length >= 1 && resultsList.count === 0)
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            height: 1
-                            color: Colors.hair
-                        }
-
-                        RowLayout {
-                            id: footerRow
-                            anchors.fill: parent
-                            anchors.leftMargin: 18
-                            anchors.rightMargin: 18
-                            anchors.topMargin: 10
-                            anchors.bottomMargin: 10
-                            spacing: 0
-
-                             Text {
-                                 Layout.alignment: Qt.AlignVCenter
-                                 text: AppLauncher.query.length >= 1 && resultsList.count > 0
-                                     ? `${resultsList.count} ${resultsList.count === 1 ? "match" : "matches"}`
-                                     : "Type to search"
-                                 font.family: Theme.font.family.inter_medium
-                                 font.pixelSize: Theme.font.size.caption
-                                 font.letterSpacing: Theme.font.tracking.none
-                                 color: Qt.alpha(Colors.fgSurface, 0.42)
-                             }
-
-                            Item { Layout.fillWidth: true; Layout.preferredHeight: 1 }
 
                             RowLayout {
-                                Layout.alignment: Qt.AlignVCenter
+                                id: searchRow
+                                anchors.fill: parent
+                                anchors.leftMargin: 18
+                                anchors.rightMargin: 18
+                                anchors.topMargin: 18
+                                anchors.bottomMargin: 18
                                 spacing: 14
 
-                                RowLayout {
+                                MaterialSymbol {
+                                    Layout.preferredWidth: Math.max(20, Theme.font.icons.lg)
                                     Layout.alignment: Qt.AlignVCenter
-                                    spacing: 6
-                                    visible: AppLauncher.query.length >= 1 && resultsList.count > 0
-
-                                     FooterKbd { label: "↑" }
-                                     FooterKbd { label: "↓" }
-                                     Text {
-                                         Layout.alignment: Qt.AlignVCenter
-                                         text: "Navigate"
-                                         font.family: Theme.font.family.inter_medium
-                                         font.pixelSize: Theme.font.size.caption
-                                         font.letterSpacing: Theme.font.tracking.none
-                                         color: Qt.alpha(Colors.fgSurface, 0.42)
-                                     }
+                                    icon: "search"
+                                    iconRole: "lg"
+                                    fontColor: Qt.alpha(Colors.fgSurface, 0.56)
+                                    horizontalAlignment: Text.AlignHCenter
                                 }
 
-                                RowLayout {
-                                    Layout.alignment: Qt.AlignVCenter
-                                    spacing: 6
+                                TextField {
+                                    id: searchField
 
-                                     FooterKbd { label: "↵" }
-                                     Text {
-                                         Layout.alignment: Qt.AlignVCenter
-                                         text: "Launch"
-                                         font.family: Theme.font.family.inter_medium
-                                         font.pixelSize: Theme.font.size.caption
-                                         font.letterSpacing: Theme.font.tracking.none
-                                         color: Qt.alpha(Colors.fgSurface, 0.42)
-                                     }
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignVCenter
+
+                                    placeholderText: "search applications…"
+                                    placeholderTextColor: Colors.inkDimmer
+                                    color: Colors.fgSurface
+                                    selectionColor: Colors.hairHot
+                                    selectedTextColor: Colors.fgSurface
+                                    font: Theme.font.fonts.title
+
+                                    padding: 0
+                                    leftPadding: 0
+                                    rightPadding: 0
+                                    topPadding: 0
+                                    bottomPadding: 0
+
+                                    background: Item {}
+
+                                    onTextChanged: {
+                                        AppLauncher.query = text;
+                                        resultsList.currentIndex = 0;
+                                    }
+
+                                    Keys.onPressed: event => {
+                                        if (event.key === Qt.Key_Down && resultsList.count > 0) {
+                                            resultsList.forceActiveFocus();
+                                            resultsList.currentIndex = 0;
+                                            event.accepted = true;
+                                        } else if (event.key === Qt.Key_Up) {
+                                            event.accepted = true;
+                                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                            if (resultsList.count > 0) {
+                                                const item = AppLauncher.results[resultsList.currentIndex] ?? AppLauncher.results[0];
+                                                if (item && item.execute) {
+                                                    panel.closeAppLauncher();
+                                                    Qt.callLater(() => item.execute());
+                                                }
+                                            }
+                                            event.accepted = true;
+                                        } else if (event.key === Qt.Key_Escape) {
+                                            if (searchField.text.length > 0) {
+                                                searchField.text = "";
+                                                AppLauncher.query = "";
+                                            } else {
+                                                panel.closeAppLauncher();
+                                            }
+                                            event.accepted = true;
+                                        }
+                                    }
                                 }
 
+
+                            }
+
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                height: 1
+                                color: Colors.line
+                                visible: AppLauncher.query.length >= 1
+                            }
+                        }
+
+                        ListView {
+                            id: resultsList
+
+                            visible: AppLauncher.query.length >= 1 && resultsList.count > 0
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: visible
+                                ? Math.min(contentHeight, Math.round(panel.height * 0.52))
+                                : 0
+                            clip: true
+                            spacing: 0
+                            boundsBehavior: Flickable.StopAtBounds
+                            currentIndex: 0
+
+                            model: ScriptModel {
+                                values: AppLauncher.results
+                            }
+
+                            delegate: AppLauncherItem {
+                                required property var modelData
+
+                                width: resultsList.width
+                                item: modelData
+                                query: AppLauncher.query
+                                currentParentIndex: resultsList.currentIndex
+                            }
+
+                            Keys.onPressed: event => {
+                                if (event.key === Qt.Key_Up) {
+                                    if (resultsList.currentIndex <= 0) {
+                                        searchField.forceActiveFocus();
+                                        event.accepted = true;
+                                    } else {
+                                        resultsList.currentIndex -= 1;
+                                        event.accepted = true;
+                                    }
+                                } else if (event.key === Qt.Key_Down) {
+                                    if (resultsList.currentIndex >= resultsList.count - 1) {
+                                        resultsList.currentIndex = 0;
+                                        event.accepted = true;
+                                    } else {
+                                        resultsList.currentIndex += 1;
+                                        event.accepted = true;
+                                    }
+                                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                    const item = AppLauncher.results[resultsList.currentIndex];
+                                    if (item && item.execute) {
+                                        panel.closeAppLauncher();
+                                        Qt.callLater(() => item.execute());
+                                    }
+                                    event.accepted = true;
+                                } else if (event.key === Qt.Key_Escape) {
+                                    if (searchField.text.length > 0) {
+                                        searchField.text = "";
+                                        AppLauncher.query = "";
+                                        searchField.forceActiveFocus();
+                                    } else {
+                                        panel.closeAppLauncher();
+                                    }
+                                    event.accepted = true;
+                                } else if (event.text.length > 0) {
+                                    searchField.forceActiveFocus();
+                                    searchField.text += event.text;
+                                    event.accepted = true;
+                                }
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: visible ? 30 + noMatchText.implicitHeight + 30 : 0
+                            visible: AppLauncher.query.length >= 1 && resultsList.count === 0
+
+                            StyledText {
+                                id: noMatchText
+                                anchors.centerIn: parent
+                                width: Math.min(implicitWidth, parent.width - 36)
+                                role: "body"
+                                text: `No results for "${AppLauncher.query || ""}"`
+                                color: Colors.inkDimmer
+                                horizontalAlignment: Text.AlignHCenter
+                            }
+                        }
+
+                        Item {
+                            id: footer
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: visible ? footerRow.implicitHeight + 20 : 0
+
+                            visible: !(AppLauncher.query.length >= 1 && resultsList.count === 0)
+
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                height: 1
+                                color: Colors.line
+                            }
+
+                            RowLayout {
+                                id: footerRow
+                                anchors.fill: parent
+                                anchors.leftMargin: 18
+                                anchors.rightMargin: 18
+                                anchors.topMargin: 10
+                                anchors.bottomMargin: 10
+                                spacing: 0
+
+                                 StyledText {
+                                     Layout.alignment: Qt.AlignVCenter
+                                     text: AppLauncher.query.length >= 1 && resultsList.count > 0
+                                         ? `${resultsList.count} ${resultsList.count === 1 ? "match" : "matches"}`
+                                         : "Type to search"
+                                     role: "caption"
+                                     color: Colors.inkDimmer
+                                 }
+
+                                Item { Layout.fillWidth: true; Layout.preferredHeight: 1 }
+
                                 RowLayout {
                                     Layout.alignment: Qt.AlignVCenter
-                                    spacing: 6
+                                    spacing: 14
 
-                                     FooterKbd { label: "ESC" }
-                                     Text {
-                                         Layout.alignment: Qt.AlignVCenter
-                                         text: "Close"
-                                         font.family: Theme.font.family.inter_medium
-                                         font.pixelSize: Theme.font.size.caption
-                                         font.letterSpacing: Theme.font.tracking.none
-                                         color: Qt.alpha(Colors.fgSurface, 0.42)
-                                     }
+                                    RowLayout {
+                                        Layout.alignment: Qt.AlignVCenter
+                                        spacing: 6
+                                        visible: AppLauncher.query.length >= 1 && resultsList.count > 0
+
+                                         FooterKbd { label: "↑" }
+                                         FooterKbd { label: "↓" }
+                                         StyledText {
+                                             Layout.alignment: Qt.AlignVCenter
+                                             text: "Navigate"
+                                             role: "caption"
+                                             color: Colors.inkDimmer
+                                         }
+                                    }
+
+                                    RowLayout {
+                                        Layout.alignment: Qt.AlignVCenter
+                                        spacing: 6
+
+                                         FooterKbd { label: "↵" }
+                                         StyledText {
+                                             Layout.alignment: Qt.AlignVCenter
+                                             text: "Launch"
+                                             role: "caption"
+                                             color: Colors.inkDimmer
+                                         }
+                                    }
+
+                                    RowLayout {
+                                        Layout.alignment: Qt.AlignVCenter
+                                        spacing: 6
+
+                                         FooterKbd { label: "ESC" }
+                                         StyledText {
+                                             Layout.alignment: Qt.AlignVCenter
+                                             text: "Close"
+                                             role: "caption"
+                                             color: Colors.inkDimmer
+                                         }
+                                    }
                                 }
                             }
                         }

@@ -86,12 +86,12 @@ Rectangle {
 
             Layout.alignment: Qt.AlignTop
 
-            Text {
+            StyledText {
                 anchors.centerIn: parent
+                width: Math.min(implicitWidth, parent.width)
+                role: "heading"
                 text: root.title
                 color: root.titleColor
-                font.family: Theme.font.family.inter_thin
-                font.pixelSize: Theme.font.size.md
                 renderType: Text.QtRendering
                 renderTypeQuality: Text.HighRenderTypeQuality
             }

@@ -22,7 +22,7 @@ Item {
     signal picked()
     signal hovered()
 
-    implicitHeight: 22 + 2 * Theme.font.size.sm
+    implicitHeight: 22 + 2 * Theme.font.rem
 
     Rectangle {
         id: rowBg
@@ -59,11 +59,11 @@ Item {
         anchors.leftMargin: 18
         anchors.rightMargin: 18
         anchors.topMargin: 11
-        anchors.bottomMargin: Theme.font.size.sm
+        anchors.bottomMargin: Theme.font.rem
         spacing: 12
 
         MaterialSymbol {
-            Layout.preferredWidth: 24
+            Layout.preferredWidth: Math.max(24, Theme.font.icons.lg)
             Layout.alignment: Qt.AlignVCenter
             horizontalAlignment: Text.AlignHCenter
             icon: {
@@ -76,29 +76,28 @@ Item {
                 default:     return "notes";
                 }
             }
-            iconSize: 16
+            iconRole: "lg"
             fontColor: root.selected ? Colors.fgSurface : Colors.inkDim
             colorAnimated: true
         }
 
-        Text {
+        StyledText {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignVCenter
+            role: "body"
             text: StringUtils.highlightSubstring(root.entry?.preview ?? "", root.query, Colors.warning)
             textFormat: Text.StyledText
             color: Colors.fgSurface
-            elide: Text.ElideRight
-            wrapMode: Text.NoWrap
             font.family: root.isMono ? "JetBrains Mono" : Theme.font.family.inter
-            font.pixelSize: Theme.font.size.body
+            tooltipWhenTruncated: false
         }
 
-        Text {
+        StyledText {
             Layout.alignment: Qt.AlignVCenter
+            role: "body"
             text: root.entry ? "#" + root.entry.id : ""
-            color: root.selected ? Colors.inkDim : Colors.inkFaint
-            font.family: Theme.font.family.inter
-            font.pixelSize: Theme.font.size.body
+            color: root.selected ? Colors.inkDim : Colors.inkDimmer
         }
     }
 

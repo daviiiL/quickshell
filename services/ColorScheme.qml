@@ -10,8 +10,7 @@ import qs.services
 Singleton {
     id: root
 
-    readonly property string homeDir: Quickshell.env("HOME")
-    readonly property string setSchemeScriptPath: `${homeDir}/.config/quickshell/gtk_theme/set-scheme.sh`
+    readonly property string setSchemeScriptPath: Quickshell.shellPath("gtk_theme/set-scheme.sh")
     readonly property string mode: GlobalStates.darkMode ? "dark" : "light"
 
     property bool _started: false

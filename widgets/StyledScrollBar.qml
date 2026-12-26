@@ -41,7 +41,7 @@ ScrollBar {
         implicitHeight: 4
         radius: 2
         color: root.pressed ? Colors.inkDim : Colors.inkFaint
-        opacity: root.shown && root.size < 1 ? (root.pressed || root.hovered ? 1 : 0.7) : 0
+        opacity: root.shown && root.size < 1 ? (root.pressed || root.hovered ? 1 : 0.9) : 0
 
         Behavior on opacity {
             NumberAnimation {

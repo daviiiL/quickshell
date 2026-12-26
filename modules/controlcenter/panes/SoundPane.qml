@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import qs.common
@@ -17,6 +18,7 @@ Flickable {
     contentHeight: column.implicitHeight + column.anchors.topMargin + column.anchors.bottomMargin
     boundsBehavior: Flickable.StopAtBounds
     clip: true
+    ScrollBar.vertical: PaneScrollBar {}
 
     ColumnLayout {
         id: column
@@ -26,7 +28,7 @@ Flickable {
         anchors.leftMargin: 26
         anchors.rightMargin: 26
         anchors.topMargin: 22
-        anchors.bottomMargin: 24
+        anchors.bottomMargin: 26
         spacing: 0
 
         GroupLabel { Layout.topMargin: 0; text: "Output" }
@@ -34,6 +36,7 @@ Flickable {
         GroupBox {
             DevicePicker {
                 title: "Device"
+                iconSymbol: "speaker"
                 currentLabel: SystemAudio.nodeLabel(SystemAudio.defaultSink)
                 options: SystemAudio.outputDeviceOptions
                 currentValue: SystemAudio.defaultSink
@@ -63,6 +66,7 @@ Flickable {
         GroupBox {
             DevicePicker {
                 title: "Device"
+                iconSymbol: "mic"
                 currentLabel: SystemAudio.nodeLabel(SystemAudio.defaultSource)
                 options: SystemAudio.inputDeviceOptions
                 currentValue: SystemAudio.defaultSource
@@ -96,7 +100,6 @@ Flickable {
                     iconSymbol: "graphic_eq"
                     label: SystemAudio.streamAppName(modelData)
                     sub: SystemAudio.streamMeta(modelData)
-                    trackWidth: 200
                     value: modelData?.audio?.volume ?? 0
                     showSeparator: index < streamRepeater.count - 1
                     onMoved: v => SystemAudio.setStreamVolume(modelData, v)
@@ -106,6 +109,7 @@ Flickable {
             DeviceRow {
                 visible: streamRepeater.count === 0
                 icon: "music_off"
+                nameColor: Colors.inkDim
                 name: "No apps playing audio"
                 meta: "App volume sliders appear here while audio is playing"
             }

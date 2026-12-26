@@ -6,6 +6,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import qs.common
 import qs.services
+import qs.widgets
 import qs.modules.wallpaperpicker
 
 Scope {
@@ -76,7 +77,7 @@ Scope {
                 id: backdrop
                 anchors.fill: parent
                 color: "black"
-                opacity: panel.shouldShow ? 0.45 : 0
+                opacity: panel.shouldShow ? 0.60 : 0
 
                 Behavior on opacity {
                     NumberAnimation {
@@ -92,17 +93,14 @@ Scope {
                 }
             }
 
-            Rectangle {
+            PopupSurface {
                 id: surface
                 width: 960
                 height: 640
                 anchors.centerIn: parent
 
-                color: Colors.panelBg
                 radius: Theme.ui.radius.sm
-                border.width: Theme.ui.mainBarHairWidth
-                border.color: Colors.hair
-                clip: true
+                floating: true
 
                 opacity: panel.shouldShow ? 1 : 0
                 scale: panel.shouldShow ? 1 : 0.97
@@ -129,6 +127,8 @@ Scope {
                 Loader {
                     id: contentLoader
                     anchors.fill: parent
+                    anchors.margins: 1
+                    clip: true
                     active: panel.shouldShow
                     focus: true
 

@@ -82,13 +82,10 @@ Scope {
                         Layout.rightMargin: Theme.ui.mainBarSubGroupPadX
 
                         LiveDot {
-                            pulseColor: syncProc.running ? Colors.busy : Colors.live
+                            pulseColor: Colors.live
                         }
 
-                        ClockView {
-                            syncing: syncProc.running
-                            onActivated: syncProc.running = true
-                        }
+                        ClockView {}
                     }
 
                     Rectangle { Layout.preferredWidth: Theme.ui.mainBarHairWidth; Layout.fillHeight: true; color: Colors.hair }
@@ -114,15 +111,13 @@ Scope {
                     }
                 }
 
-                    Text {
+                    StyledText {
                         visible: Preferences.showBarMotto
                         anchors.centerIn: parent
+                        role: "label"
+                        caps: true
                         text: "PER ASPERA AD ASTRA"
                         color: Colors.inkDimmer
-                        font.family: Theme.font.family.inter_medium
-                        font.pixelSize: Theme.font.size.xs
-                        font.weight: Font.Medium
-                        font.letterSpacing: 1.8
                     }
 
                 RowLayout {
@@ -190,7 +185,7 @@ Scope {
                             visible: GlobalStates.caffeinated
                             Layout.alignment: Qt.AlignVCenter
                             icon: "coffee"
-                            iconSize: 12
+                            iconRole: "sm"
                             fontColor: Colors.inkDim
                         }
 
@@ -206,14 +201,6 @@ Scope {
                         Layout.rightMargin: Theme.ui.mainBarSubGroupPadX
                         NotificationButton {}
                     }
-                }
-            }
-
-            Process {
-                id: syncProc
-                command: ["sh", "-c", `tz=$(curl -s --max-time 5 https://ipapi.co/timezone) && [ -n "$tz" ] && timedatectl set-timezone "$tz"`]
-                onExited: exitCode => {
-                    if (exitCode === 0) DateTime.refresh();
                 }
             }
         }

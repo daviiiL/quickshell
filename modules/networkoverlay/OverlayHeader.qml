@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import qs.common
+import qs.widgets
 
 RowLayout {
     id: root
@@ -17,23 +18,19 @@ RowLayout {
     Layout.bottomMargin: 8
     spacing: 6
 
-    Text {
+    StyledText {
+        role: "label"
         text: root.title
         color: Colors.inkDimmer
-        font.family: Theme.font.family.inter_medium
-        font.pixelSize: Theme.font.size.caption
-        font.weight: Font.Medium
-        font.letterSpacing: Theme.font.tracking.none
     }
 
-    Text {
+    StyledText {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        role: "caption"
         visible: root.state.length > 0
         text: root.state
         horizontalAlignment: Text.AlignRight
         color: Colors.inkDim
-        font.family: Theme.font.family.inter_medium
-        font.pixelSize: Theme.font.size.caption
-        font.letterSpacing: Theme.font.tracking.none
     }
 }

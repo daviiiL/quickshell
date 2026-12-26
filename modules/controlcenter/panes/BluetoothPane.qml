@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell.Bluetooth
 import qs.common
@@ -27,6 +28,7 @@ Flickable {
     contentHeight: column.implicitHeight + column.anchors.topMargin + column.anchors.bottomMargin
     boundsBehavior: Flickable.StopAtBounds
     clip: true
+    ScrollBar.vertical: PaneScrollBar {}
 
     function deviceMeta(device: var): string {
         if (!device) return "";
@@ -40,11 +42,21 @@ Flickable {
         return t.charAt(0).toUpperCase() + t.slice(1);
     }
 
-    function connectedChip(device: var): string {
-        if (!device || !device.connected) return "Not connected";
+    function statusLine(device: var): string {
+        if (!device || !device.connected) {
+            const kind = root.deviceMeta(device);
+            return device?.paired ? "Not connected" : (kind || "Not paired");
+        }
+        if (device.batteryAvailable === false) return "Connected";
         const b = device.battery;
-        const battery = (typeof b === "number" && b >= 0 && b <= 100) ? ` · ${Math.round(b)}%` : "";
-        return `Connected${battery}`;
+        const pct = (typeof b === "number" && b >= 0) ? Math.round(b <= 1 ? b * 100 : b) : -1;
+        return pct >= 0 && pct <= 100 ? `Connected · ${pct}%` : "Connected";
+    }
+
+    function actionFor(device: var): string {
+        if (!device) return "";
+        if (device.connected) return "Disconnect";
+        return device.paired ? "Connect" : "Pair";
     }
 
     function tryToggle(device: var): void {
@@ -62,22 +74,20 @@ Flickable {
         anchors.leftMargin: 26
         anchors.rightMargin: 26
         anchors.topMargin: 22
-        anchors.bottomMargin: 24
+        anchors.bottomMargin: 26
         spacing: 0
 
         GroupBox {
             ToggleRow {
                 label: "Bluetooth"
+                sub: {
+                    if (!SystemBluetooth.available) return "No Bluetooth adapter";
+                    const n = Bluetooth.defaultAdapter?.name ?? "";
+                    return n ? `Visible as \u201c${n}\u201d` : "";
+                }
                 checked: SystemBluetooth.enabled
                 available: SystemBluetooth.available
-                showSeparator: true
                 onToggled: SystemBluetooth.toggleBluetooth()
-            }
-
-            DeviceRow {
-                icon: "bluetooth"
-                name: "Discoverable as"
-                meta: Bluetooth.defaultAdapter?.name ?? "—"
             }
         }
 
@@ -102,10 +112,12 @@ Flickable {
                                 required property int index
 
                                 icon: SystemBluetooth.bluetoothDeviceIconName(String(modelData?.deviceType ?? ""))
+                                iconOn: !!modelData?.connected
                                 name: modelData?.name || "Unknown"
-                                meta: root.deviceMeta(modelData)
-                                chipText: root.connectedChip(modelData)
-                                chipVariant: modelData?.connected ? "live" : "default"
+                                meta: root.statusLine(modelData)
+                                dot: modelData?.connected ? "live" : ""
+                                actionText: root.actionFor(modelData)
+                                onActionClicked: root.tryToggle(modelData)
                                 clickable: true
                                 showSeparator: index < pairedRepeater.count - 1
                                 onActivated: root.tryToggle(modelData)
@@ -122,6 +134,7 @@ Flickable {
 
                     GroupLabel {
                         text: SystemBluetooth.discovering ? "Nearby (scanning…)" : "Nearby"
+                        busy: SystemBluetooth.discovering
                     }
 
                     GroupBox {
@@ -136,7 +149,8 @@ Flickable {
                                 icon: SystemBluetooth.bluetoothDeviceIconName(String(modelData?.deviceType ?? ""))
                                 name: modelData?.name || "Unknown device"
                                 meta: root.deviceMeta(modelData)
-                                showChevron: true
+                                actionText: "Pair"
+                                onActionClicked: root.tryToggle(modelData)
                                 clickable: true
                                 showSeparator: index < nearbyRepeater.count - 1
                                 onActivated: root.tryToggle(modelData)
@@ -147,7 +161,8 @@ Flickable {
                             visible: nearbyRepeater.count === 0
                             icon: "search"
                             name: SystemBluetooth.discovering ? "Scanning…" : "No nearby devices"
-                            meta: SystemBluetooth.discovering ? "" : "Tap to scan"
+                            nameColor: Colors.inkDim
+                            meta: SystemBluetooth.discovering ? "" : "Click to scan"
                             clickable: !SystemBluetooth.discovering
                             onActivated: SystemBluetooth.startDiscovering()
                         }
