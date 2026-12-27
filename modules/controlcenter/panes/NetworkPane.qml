@@ -11,8 +11,29 @@ import qs.modules.controlcenter.atoms
 Flickable {
     id: root
 
-    Component.onCompleted: console.log("[ControlCenter.network] loaded")
-    Component.onDestruction: console.log("[ControlCenter.network] unloaded")
+    property string expandedSsid: ""
+    property bool listPressed: false
+    readonly property bool holding: Network.wifiEnabled
+                                    && (root.expandedSsid.length > 0 || root.listPressed || Network.wifiConnecting)
+
+    onHoldingChanged: Network.holdNetworks = root.holding
+
+    Component.onCompleted: {
+        console.log("[ControlCenter.network] loaded");
+        if (Network.wifiEnabled) Network.rescanWifi();
+    }
+    Component.onDestruction: {
+        Network.holdNetworks = false;
+        console.log("[ControlCenter.network] unloaded");
+    }
+
+    Connections {
+        target: Network
+        function onWifiEnabledChanged(): void {
+            root.expandedSsid = "";
+            root.listPressed = false;
+        }
+    }
 
     contentWidth: width
     contentHeight: column.implicitHeight + column.anchors.topMargin + column.anchors.bottomMargin
@@ -31,7 +52,22 @@ Flickable {
             Network.disconnectWifiNetwork();
             return;
         }
-        if (root.isKnown(ap.ssid) || !ap.isSecure) Network.connectToWifiNetwork(ap);
+        const needsPassword = !root.isKnown(ap.ssid) && root.authKind(ap) === "password";
+        ap.askingPassword = false;
+        root.expandedSsid = needsPassword ? ap.ssid : "";
+        if (!needsPassword) Network.connectToWifiNetwork(ap);
+    }
+
+    function authKind(ap: var): string {
+        const security = ap?.security ?? "";
+        if (!security || security.includes("OWE")) return "none";
+        return security.includes("WPA") && !security.includes("802.1X") ? "password" : "unsupported";
+    }
+
+    function reveal(item: Item): void {
+        if (!item) return;
+        const bottom = item.mapToItem(root.contentItem, 0, item.height).y + 12;
+        if (bottom > root.contentY + root.height) root.contentY = bottom - root.height;
     }
 
     function band(ap: var): string {
@@ -46,6 +82,7 @@ Flickable {
         if (!ap) return "";
         const parts = [ap.security || "Open"];
         if (root.isKnown(ap.ssid)) parts.push("saved");
+        else if (root.authKind(ap) === "unsupported") parts.push("sign-in not supported here");
         return parts.join(" · ");
     }
 
@@ -119,29 +156,78 @@ Flickable {
                     }
 
                     GroupBox {
+                        PointHandler {
+                            acceptedButtons: Qt.LeftButton
+                            onActiveChanged: root.listPressed = active
+                        }
+
                         Repeater {
                             id: networksRepeater
                             model: Network.friendlyWifiNetworks
 
-                            delegate: DeviceRow {
+                            delegate: ColumnLayout {
                                 id: apRow
                                 required property var modelData
                                 required property int index
 
-                                readonly property bool isActive: !!modelData && !!modelData.active
-                                readonly property bool isKnown: root.isKnown(modelData?.ssid ?? "")
-                                readonly property bool isOpen: !(modelData?.isSecure ?? true)
+                                readonly property string ssid: modelData?.ssid ?? ""
+                                readonly property bool isActive: !!modelData?.active
+                                readonly property string auth: root.authKind(modelData)
+                                readonly property bool isConnecting: Network.wifiConnecting && Network.wifiConnectTarget === modelData
+                                readonly property bool failed: !apRow.isConnecting && !!modelData?.askingPassword
+                                readonly property bool expanded: apRow.ssid.length > 0 && root.expandedSsid === apRow.ssid
+                                readonly property bool isLast: index === networksRepeater.count - 1
 
-                                icon: "wifi"
-                                iconOn: apRow.isActive
-                                name: modelData?.ssid || "Unknown"
-                                meta: apRow.isActive ? "Connected · " + root.apMeta(modelData) : root.apMeta(modelData)
-                                dot: apRow.isActive ? "live" : ""
-                                secure: !!modelData?.isSecure
-                                signalStrength: typeof modelData?.strength === "number" ? modelData.strength : -1
-                                clickable: apRow.isActive || apRow.isKnown || apRow.isOpen
-                                showSeparator: index < networksRepeater.count - 1
-                                onActivated: root.tryConnect(modelData)
+                                Layout.fillWidth: true
+                                spacing: 0
+
+                                DeviceRow {
+                                    icon: "wifi"
+                                    iconOn: apRow.isActive
+                                    name: apRow.ssid || "Unknown"
+                                    meta: {
+                                        if (apRow.isConnecting) return "Connecting…";
+                                        if (apRow.isActive) return "Connected · " + root.apMeta(apRow.modelData);
+                                        if (apRow.failed && !apRow.expanded) return "Couldn't connect";
+                                        return root.apMeta(apRow.modelData);
+                                    }
+                                    dot: apRow.isConnecting ? "busy" : (apRow.isActive ? "live" : "")
+                                    secure: !!apRow.modelData?.isSecure
+                                    signalStrength: apRow.modelData?.strength ?? -1
+                                    clickable: !Network.wifiConnecting && !apRow.expanded
+                                               && (apRow.isActive || root.isKnown(apRow.ssid) || apRow.auth !== "unsupported")
+                                    showSeparator: !apRow.isLast && !apRow.expanded
+                                    onActivated: root.tryConnect(apRow.modelData)
+                                }
+
+                                Loader {
+                                    Layout.fillWidth: true
+                                    active: apRow.expanded
+                                    visible: active
+                                    onHeightChanged: if (active) Qt.callLater(root.reveal, apRow)
+
+                                    sourceComponent: WifiPasswordRow {
+                                        busy: apRow.isConnecting
+                                        failed: apRow.failed
+                                        showSeparator: !apRow.isLast
+                                        onSubmitted: password => Network.connectToWifiNetworkWithPassword(apRow.modelData, password)
+                                        onCancelled: {
+                                            apRow.modelData.askingPassword = false;
+                                            root.expandedSsid = "";
+                                        }
+                                    }
+                                }
+
+                                Connections {
+                                    target: apRow.modelData
+                                    function onAskingPasswordChanged(): void {
+                                        if (apRow.modelData.askingPassword && apRow.auth === "password")
+                                            root.expandedSsid = apRow.ssid;
+                                    }
+                                    function onActiveChanged(): void {
+                                        if (apRow.modelData.active && apRow.expanded) root.expandedSsid = "";
+                                    }
+                                }
                             }
                         }
 

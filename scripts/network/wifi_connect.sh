@@ -39,6 +39,7 @@ name_taken() {
 }
 
 uuid=""
+created=""
 unpinned=""
 while IFS= read -r line; do
   u="${line%%:*}"
@@ -72,6 +73,7 @@ if [[ -z "$uuid" ]]; then
   done
   nmcli connection add type wifi con-name "$name" ifname '*' connection.uuid "$uuid" \
     ssid "$ssid" wifi-sec.key-mgmt "$keymgmt" >/dev/null
+  created=1
 fi
 
 nmcli connection modify uuid "$uuid" wifi-sec.psk-flags 0
@@ -79,4 +81,9 @@ up=(connection up uuid "$uuid" passwd-file "$tmp")
 if [[ -n "$bssid" ]]; then
   up+=(ap "$bssid")
 fi
-nmcli "${up[@]}"
+status=0
+nmcli "${up[@]}" || status=$?
+if (( status != 0 )) && [[ -n "$created" ]]; then
+  nmcli connection delete uuid "$uuid" >/dev/null || true
+fi
+exit "$status"

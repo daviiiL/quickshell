@@ -72,6 +72,13 @@ for (const bg of ["well", "wellHot"]) {
 add("fgSurface", "fgSurface", T, CC + "atoms/GhostButton.qml (text, hot: fgSurface@0.04 over well)", { bgAlpha: 0.04, bgOver: "well" });
 add("inkDimmer", "well", T, CC + "atoms/GhostButton.qml (unavailable)");
 {
+    const W = CC + "atoms/WifiPasswordRow.qml";
+    add("fgSurface", "raised", T, W + " (password text)");
+    add("inkDimmer", "raised", T, W + " (placeholder)");
+    add("lineOn", "raised", M, W + " (focused outline)");
+    add("warning", "well", T, W + " (failure message)");
+}
+{
     const B = CC + "atoms/IconBadge.qml";
     add("inkDim", "raised", M, B + " (icon)");
     add("fgSurface", "raised", M, B + " (icon, on)");

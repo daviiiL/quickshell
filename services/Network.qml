@@ -31,6 +31,9 @@ Singleton {
 
     property list<var> friendlyWifiNetworks: []
 
+    property bool holdNetworks: false
+    onHoldNetworksChanged: if (!holdNetworks) getNetworks.running = true
+
     function _rebuildFriendlyWifiNetworks(): void {
         root.friendlyWifiNetworks = [...root.wifiNetworks].sort((a, b) => {
             if (a.active && !b.active) return -1;
@@ -357,6 +360,12 @@ Singleton {
 
                 const wifiNetworks = Array.from(networkMap.values());
                 const rNetworks = root.wifiNetworks;
+
+                if (root.holdNetworks) {
+                    for (const rn of rNetworks)
+                        rn.lastIpcObject = networkMap.get(rn.ssid) ?? Object.assign({}, rn.lastIpcObject, { active: false });
+                    return;
+                }
 
                 const destroyed = rNetworks.filter(rn => !wifiNetworks.find(n => n.frequency === rn.frequency && n.ssid === rn.ssid && n.bssid === rn.bssid));
                 for (const network of destroyed)
