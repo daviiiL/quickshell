@@ -13,6 +13,8 @@ Singleton {
     readonly property bool onBattery: fakeBattery ? false : UPower.onBattery
     readonly property bool isLaptopBattery: fakeBattery || (UPower.displayDevice.isLaptopBattery || false)
 
+    readonly property bool savingPower: isLaptopBattery && onBattery
+
     readonly property real percentage: fakeBattery ? 0.85 : UPower.displayDevice.percentage
     readonly property int state: fakeBattery ? UPowerDeviceState.Discharging : UPower.displayDevice.state
     readonly property bool isCharging: state === UPowerDeviceState.Charging

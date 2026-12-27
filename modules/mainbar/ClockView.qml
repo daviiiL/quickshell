@@ -29,12 +29,15 @@ Rectangle {
             }
 
             StyledText {
+                id: colon
                 role: "title"
                 text: ":"
                 color: Colors.barAccent
 
                 SequentialAnimation on opacity {
+                    running: !Power.savingPower
                     loops: Animation.Infinite
+                    onStopped: colon.opacity = 1
                     NumberAnimation { from: 1;    to: 0.35; duration: 1000 }
                     NumberAnimation { from: 0.35; to: 1;    duration: 1000 }
                 }
