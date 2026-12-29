@@ -10,6 +10,20 @@ import qs.widgets
 import qs.modules.leftpanel
 
 Scope {
+    id: scope
+
+    readonly property Item host: !GlobalStates.leftPanelOpen ? null
+        : Opencode.detached ? floatingHost : dock?.host ?? null
+
+    readonly property var dock: {
+        const name = SystemNiri.focusedOutput;
+        const windows = docks.instances;
+        for (const win of windows)
+            if (win.modelData.name === name)
+                return win;
+        return windows[0] ?? null;
+    }
+
     IpcHandler {
         target: "leftpanel"
 
@@ -19,24 +33,36 @@ Scope {
 
         function open(): void {
             GlobalStates.leftPanelOpen = true;
+            if (Opencode.detached && floating.minimized)
+                floating.minimized = false;
         }
 
         function close(): void {
             GlobalStates.leftPanelOpen = false;
         }
+
+        function detach(): void {
+            Opencode.setDetached(true);
+        }
+
+        function dock(): void {
+            Opencode.setDetached(false);
+        }
     }
 
     Variants {
+        id: docks
         model: Quickshell.screens
 
         PanelWindow {
             id: root
             required property var modelData
+            readonly property Item host: dockHost
             screen: modelData
 
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "quickshell:leftpanel"
-            WlrLayershell.keyboardFocus: GlobalStates.leftPanelOpen ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+            WlrLayershell.keyboardFocus: root.visible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
             anchors {
                 top: true
@@ -45,10 +71,10 @@ Scope {
             }
 
             readonly property int shadowRoom: 60
-            implicitWidth: Theme.ui.sidePanelWidth + shadowRoom
+            implicitWidth: Theme.ui.aiPanelWidth + shadowRoom
             mask: Region { item: maskArea }
             exclusiveZone: 0
-            visible: GlobalStates.leftPanelOpen || slideAnim.running
+            visible: scope.host === dockHost
 
             color: "transparent"
 
@@ -57,38 +83,76 @@ Scope {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.left: parent.left
-                width: Theme.ui.sidePanelWidth
+                width: Theme.ui.aiPanelWidth
             }
 
             PopupSurface {
-                id: panelSurface
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.left: parent.left
-                width: Theme.ui.sidePanelWidth
+                width: Theme.ui.aiPanelWidth
                 dockedEdge: "left"
-                focus: true
-
-                Keys.onEscapePressed: GlobalStates.leftPanelOpen = false
 
                 transform: Translate {
-                    x: GlobalStates.leftPanelOpen ? 0 : -(Theme.ui.sidePanelWidth + root.shadowRoom)
-
-                    Behavior on x {
-                        NumberAnimation {
-                            id: slideAnim
-                            duration: Theme.anim.durations.sm
-                            easing.type: Easing.BezierSpline
-                            easing.bezierCurve: Theme.anim.curves.standard
-                        }
+                    NumberAnimation on x {
+                        running: root.visible
+                        from: -(Theme.ui.aiPanelWidth + root.shadowRoom)
+                        to: 0
+                        duration: Theme.anim.durations.sm
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.anim.curves.standard
                     }
                 }
 
-                GeminiChat {
+                Item {
+                    id: dockHost
                     anchors.fill: parent
-                    anchors.rightMargin: 1
+                    anchors.rightMargin: Theme.ui.mainBarHairWidth
                 }
             }
+        }
+    }
+
+    FloatingWindow {
+        id: floating
+        title: "OpenCode"
+        implicitWidth: Theme.ui.aiPanelWidth
+        implicitHeight: 900
+        minimumSize: Qt.size(560, 480)
+        color: "transparent"
+        readonly property bool requested: scope.host === floatingHost
+        visible: requested
+        onRequestedChanged: if (requested && minimized) minimized = false
+        onClosed: if (Opencode.detached) GlobalStates.leftPanelOpen = false
+
+        PopupSurface {
+            anchors.fill: parent
+            floating: false
+
+            Item {
+                id: floatingHost
+                anchors.fill: parent
+                anchors.margins: Theme.ui.mainBarHairWidth
+            }
+        }
+    }
+
+    Binding {
+        target: Opencode
+        property: "panelVisible"
+        value: floating.requested ? !floating.minimized : !!scope.host
+    }
+
+    FocusScope {
+        parent: scope.host
+        anchors.fill: parent
+        focus: true
+        onParentChanged: if (parent) forceActiveFocus()
+        Keys.onEscapePressed: GlobalStates.leftPanelOpen = false
+
+        OpencodePanel {
+            anchors.fill: parent
+            onCloseRequested: GlobalStates.leftPanelOpen = false
         }
     }
 }

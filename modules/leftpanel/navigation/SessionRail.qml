@@ -1,0 +1,463 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import "../controls"
+import "../PanelState.js" as State
+import "../PanelActions.js" as Actions
+import QtQuick.Controls
+import qs.common
+import qs.services
+import qs.widgets
+import "../../../services/OpencodeProtocol.js" as P
+import "RailLogic.js" as Rail
+
+Rectangle {
+    id: root
+
+    property var modelInfo: ({})
+    property string view: "chat"
+    property bool effortOpen: false
+
+    readonly property Item effortButton: effort
+    readonly property Flickable actionViewport: actionScroll
+    readonly property bool shown: visible && Opencode.panelVisible
+    readonly property var session: Opencode.activeSession
+    readonly property int activeKey: session ? session.key : 0
+    readonly property bool canPickModel: Actions.canPickModel(Opencode.online, session)
+    property var modelRef: P.parseModelRef(session?.model)
+    readonly property var variants: modelInfo[State.modelKey(modelRef)]?.variants ?? []
+    readonly property bool canPickEffort: canPickModel && variants.length > 0
+
+    property var groupLabels: ({})
+    property string firstGroup: ""
+    property var arm: Rail.disarmed()
+    readonly property int armedKey: arm.key
+    readonly property int armedIndex: arm.index
+    property int shownKey: 0
+    property real shownY: 0
+
+    signal newRequested()
+    signal modelRequested()
+    signal effortRequested()
+    signal closeRequested()
+    signal picked()
+
+    component ActionRow: PanelRow {
+        layoutPreset: PanelTheme.Rail
+        width: parent.width
+        targetKey: String(root.activeKey)
+    }
+
+    function dotOf(s: var): string {
+        return State.status("online", s.permission || s.form, s.status, P.isBusy(s.status));
+    }
+
+    function sync(): void {
+        if (!shown)
+            return;
+        const list = Opencode.sessions;
+        const groups = P.groupSessions(list, Opencode.home);
+        const labels = {};
+        groups.forEach(g => labels["d:" + g.directory] = g.label);
+        const want = Rail.railOrder(groups, list).map(o => {
+            const s = list[o.index];
+            return { key: s.key, group: o.group, label: P.sessionLabel(s), directory: s.directory, dot: root.dotOf(s), unseen: !!s.unseen };
+        });
+        const have = [];
+        for (let i = 0; i < rows.count; ++i)
+            have.push(rows.get(i).key);
+        Rail.planSync(have, want.map(w => w.key)).forEach(op => {
+            if (op.op === "insert")
+                rows.insert(op.at, want[op.want]);
+            else if (op.op === "move")
+                rows.move(op.from, op.to, 1);
+            else
+                rows.remove(op.at, op.count);
+        });
+        for (let i = 0; i < want.length; ++i) {
+            const row = rows.get(i);
+            for (const role in want[i])
+                if (row[role] !== want[i][role])
+                    rows.setProperty(i, role, want[i][role]);
+        }
+        root.groupLabels = labels;
+        root.firstGroup = want.length ? want[0].group : "";
+        root.armEvent({ type: "entries", keys: list.map(s => s.key) });
+        root.reveal();
+    }
+
+    function reveal(): void {
+        if (!shown || root.shownKey === root.activeKey || list.height <= 0)
+            return;
+        for (let i = 0; i < rows.count; ++i) {
+            if (rows.get(i).key !== root.activeKey)
+                continue;
+            root.shownKey = root.activeKey;
+            list.positionViewAtIndex(i, ListView.Contain);
+            list.forceLayout();
+            const item = list.itemAtIndex(i);
+            if (i === 0)
+                list.contentY = list.originY - list.topMargin;
+            else if (item && item.y < list.contentY)
+                list.contentY = item.y;
+            else if (item && item.y + item.height > list.contentY + list.height)
+                list.contentY = item.y + item.height - list.height;
+            root.shownY = list.contentY;
+            return;
+        }
+    }
+
+    function armEvent(event: var): int {
+        const next = Rail.armNext(root.arm, event);
+        if (next !== root.arm)
+            root.arm = next;
+        return next.fire;
+    }
+
+    function activateKey(key: int): void {
+        const index = P.indexOfKey(Opencode.sessions, key);
+        if (index < 0)
+            return;
+        Opencode.activate(index);
+        root.picked();
+    }
+
+    function cycle(step: int): void {
+        if (rows.count < 2)
+            return;
+        let at = 0;
+        for (let i = 0; i < rows.count; ++i)
+            if (rows.get(i).key === root.activeKey)
+                at = i;
+        root.activateKey(rows.get((at + step + rows.count) % rows.count).key);
+    }
+
+    function jump(position: int): void {
+        if (position >= 0 && position < rows.count)
+            root.activateKey(rows.get(position).key);
+    }
+
+    function closeSession(): void {
+        const s = Opencode.activeSession;
+        const key = root.armEvent({ type: "click", t: Date.now(), activeKey: s ? s.key : 0, activeIndex: Opencode.activeIndex });
+        const index = key ? P.indexOfKey(Opencode.sessions, key) : -1;
+        if (index >= 0)
+            Opencode.deleteSession(index);
+    }
+
+    onActiveKeyChanged: {
+        armEvent({ type: "active", activeKey: activeKey });
+        reveal();
+    }
+    Component.onCompleted: sync()
+    onShownChanged: {
+        if (shown)
+            sync();
+        else
+            armEvent({ type: "hidden" });
+    }
+
+    color: Colors.raisedSide
+
+    Connections {
+        target: Opencode
+        function onSessionsChanged(): void {
+            root.sync();
+        }
+        function onDetachedChanged(): void {
+            root.armEvent({ type: "hidden" });
+        }
+    }
+
+    Timer {
+        interval: 100
+        repeat: true
+        running: root.shown && root.armedKey !== 0
+        onTriggered: root.armEvent({ type: "tick", t: Date.now() })
+    }
+
+    ListView {
+        id: list
+        anchors {
+            top: parent.top
+            left: parent.left
+            right: edge.left
+            bottom: actions.top
+        }
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        onVisibleChanged: if (!visible) cancelFlick()
+        onHeightChanged: {
+            if (contentY === root.shownY)
+                root.shownKey = 0;
+            root.reveal();
+        }
+        topMargin: 12
+        bottomMargin: 8
+        leftMargin: 8
+        rightMargin: 8
+        model: ListModel {
+            id: rows
+        }
+        section.property: "group"
+        section.delegate: Item {
+            id: heading
+
+            required property string section
+            readonly property int padTop: section === root.firstGroup ? 2 : 10
+
+            width: ListView.view.width - 16
+            height: headingText.implicitHeight + padTop + 5
+
+            StyledText {
+                id: headingText
+                anchors {
+                    left: parent.left
+                    right: parent.right
+                    top: parent.top
+                    leftMargin: 8
+                    rightMargin: 8
+                    topMargin: heading.padTop
+                }
+                role: "caption"
+                caps: true
+                textFormat: Text.PlainText
+                text: root.groupLabels[heading.section] ?? ""
+                color: Colors.inkDimmer
+                tooltipWhenTruncated: false
+            }
+        }
+
+        delegate: PanelButton {
+            id: row
+            intent: "activate"
+            targetKey: String(key)
+            Accessible.name: label
+            onTriggered: root.activateKey(row.key)
+
+            required property int key
+            required property string label
+            required property string directory
+            required property string dot
+            required property bool unseen
+
+            selected: key === root.activeKey
+            readonly property bool hovering: root.shown && hovered
+            readonly property string tipText: [rowLabel.truncated ? label : "", directory].filter(t => t).join("\n")
+            property bool tipShown: false
+            onHoveringChanged: if (!hovering) tipShown = false
+
+            width: ListView.view.width - 16
+            height: Math.max(30, Theme.font.roles.body.lineHeight + 10)
+
+            Rectangle {
+                anchors.centerIn: mark
+                visible: row.unseen
+                width: 13
+                height: 13
+                radius: 6.5
+                color: Colors.raisedSide
+                border.width: 1
+                border.color: Colors.inkDim
+            }
+
+            StatusIndicator {
+                id: mark
+                anchors.verticalCenter: parent.verticalCenter
+                x: 8 + Theme.ui.mainBarHairWidth
+                tone: row.dot
+            }
+
+            StyledText {
+                id: rowLabel
+                anchors {
+                    left: mark.right
+                    right: parent.right
+                    verticalCenter: parent.verticalCenter
+                    leftMargin: 8
+                    rightMargin: 8 + Theme.ui.mainBarHairWidth
+                }
+                role: "body"
+                textFormat: Text.PlainText
+                text: row.label
+                color: row.ink
+                tooltipWhenTruncated: false
+            }
+
+            Timer {
+                interval: 500
+                running: row.hovering && !row.tipShown
+                onTriggered: row.tipShown = true
+            }
+
+            Loader {
+                active: root.shown && row.tipShown && row.tipText !== ""
+                sourceComponent: ToolTip {
+                    id: tip
+                    parent: row
+                    visible: true
+                    closePolicy: Popup.NoAutoClose
+                    text: row.tipText
+                    padding: 6
+                    leftPadding: 8
+                    rightPadding: 8
+                    width: Math.min(implicitWidth, 360 + leftPadding + rightPadding)
+
+                    contentItem: StyledText {
+                        role: "caption"
+                        textFormat: Text.PlainText
+                        text: tip.text
+                        color: Colors.inkDimmer
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 8
+                        tooltipWhenTruncated: false
+                    }
+
+                    background: Rectangle {
+                        color: Colors.raised
+                        radius: Theme.ui.radius.sm
+                        border.width: 1
+                        border.color: Colors.hairHot
+                    }
+                }
+            }
+        }
+
+        PanelHint {
+            x: 16
+            y: 14
+            visible: rows.count === 0
+            role: "caption"
+            text: "No sessions"
+        }
+    }
+
+    Item {
+        id: actions
+        anchors {
+            left: parent.left
+            right: edge.left
+            bottom: parent.bottom
+        }
+        implicitHeight: Math.max(Math.ceil(parent.height / 3), upper.height + lower.height + 18 + Theme.ui.mainBarHairWidth)
+        height: Math.max(0, Math.min(implicitHeight, parent.height - 84))
+
+        Rectangle {
+            anchors.top: parent.top
+            width: parent.width
+            height: Theme.ui.mainBarHairWidth
+            color: Colors.hair
+        }
+
+        Flickable {
+            id: actionScroll
+            anchors {
+                top: parent.top
+                bottom: lower.top
+                left: parent.left
+                right: parent.right
+                topMargin: 8 + Theme.ui.mainBarHairWidth
+                bottomMargin: 2
+                leftMargin: 8
+                rightMargin: 8
+            }
+            clip: true
+            contentWidth: width
+            contentHeight: upper.height
+            boundsBehavior: Flickable.StopAtBounds
+            onVisibleChanged: if (!visible) cancelFlick()
+
+            ScrollBar.vertical: ScrollBar {
+                policy: ScrollBar.AlwaysOn
+                visible: size < 1
+                padding: 0
+                background: null
+                contentItem: Rectangle {
+                    implicitWidth: 4
+                    radius: Theme.ui.radius.sm
+                    color: Colors.inkFaint
+                }
+            }
+
+            Column {
+                id: upper
+                width: parent.width
+                spacing: 2
+
+                ActionRow {
+                    intent: "new"
+                    selected: root.view === "picker"
+                    onTriggered: root.newRequested()
+                }
+
+                ActionRow {
+                    intent: "model"
+                    enabled: root.canPickModel
+                    selected: root.view === "model"
+                    onTriggered: root.modelRequested()
+                }
+
+                ActionRow {
+                    id: effort
+                    intent: "effort"
+                    note: root.variants.length ? (root.modelRef.variant || "default") : ""
+                    trailingIcon: "unfold_more"
+                    enabled: root.canPickEffort
+                    selected: root.effortOpen
+                    onTriggered: root.effortRequested()
+                }
+
+                ActionRow {
+                    intent: "compact"
+                    enabled: Opencode.canCompact
+                    onTriggered: Opencode.compact()
+                }
+
+                ActionRow {
+                    intent: "export"
+                    enabled: !!root.session?.sessionID
+                    onTriggered: Opencode.exportSession()
+                }
+            }
+        }
+
+        Column {
+            id: lower
+            anchors {
+                bottom: parent.bottom
+                left: parent.left
+                right: parent.right
+                bottomMargin: 8
+                leftMargin: 8
+                rightMargin: 8
+            }
+            spacing: 2
+
+            ActionRow {
+                intent: Opencode.detached ? "dock" : "detach"
+                mirrorIcon: Opencode.detached
+                onTriggered: Opencode.setDetached(!Opencode.detached)
+            }
+
+            ActionRow {
+                intent: "deleteSession"
+                armed: root.armedKey !== 0
+                enabled: !!root.session
+                onTriggered: root.closeSession()
+            }
+
+            ActionRow {
+                intent: "closePanel"
+                onTriggered: root.closeRequested()
+            }
+        }
+    }
+
+    Rectangle {
+        id: edge
+        anchors.right: parent.right
+        width: Theme.ui.mainBarHairWidth
+        height: parent.height
+        color: Colors.hair
+    }
+}

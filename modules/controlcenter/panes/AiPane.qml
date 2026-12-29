@@ -3,342 +3,325 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Quickshell.Io
 import qs.common
 import qs.services
 import qs.widgets
 import qs.modules.controlcenter.atoms
+import qs.modules.leftpanel.navigation
+import "../../leftpanel/PanelState.js" as State
+import "../../leftpanel/PanelActions.js" as Actions
+import "../../../services/OpencodeProtocol.js" as P
 
-Flickable {
+Item {
     id: root
 
-    contentWidth: width
-    contentHeight: column.implicitHeight + column.anchors.topMargin + column.anchors.bottomMargin
-    boundsBehavior: Flickable.StopAtBounds
-    clip: true
-    ScrollBar.vertical: PaneScrollBar {}
+    readonly property var connection: State.connection(Opencode.connection)
+    readonly property string status: connection.label + (connection.online && Opencode.serverVersion ? " · " + Opencode.serverVersion : "")
+    readonly property string defaultDirectory: P.shortDir(Preferences.opencodeDefaultDir, Opencode.home)
 
-    function saveKey(text: string): void {
-        if (text.trim() === Gemini.apiKey)
+    property Process check: null
+
+    onVisibleChanged: if (!visible) {
+        picker.active = false;
+        cancelDirectory();
+    }
+    Component.onDestruction: cancelDirectory()
+
+    function cancelDirectory(): void {
+        const job = check;
+        if (!job)
             return;
-        keyError.text = "";
-        Gemini.setApiKey(text, (ok, err) => {
-            if (!ok)
-                keyError.text = "Could not save the key: " + (err || "keyring error");
-            keyField.text = Gemini.apiKey;
-        });
+        check = null;
+        if (job.running)
+            job.signal(9);
+        job.destroy();
     }
 
-    readonly property var keyStatus: {
-        if (Secrets.probing) return { text: "Checking", variant: "default" };
-        if (!Secrets.available) return { text: "No keyring", variant: "err" };
-        if (Secrets.locked) return { text: "Keyring locked", variant: "warn" };
-        if (Gemini.keyLoading) return { text: "Loading", variant: "default" };
-        return Gemini.configured ? { text: "Key saved", variant: "live" } : { text: "Key missing", variant: "warn" };
+    function saveDirectory(): void {
+        if (check || !visible)
+            return;
+        errorLine.text = "";
+        if (!directory.text.trim()) {
+            Preferences.setOpencodeDefaultDir("");
+            directory.text = "";
+            return;
+        }
+        const dir = P.normalizeDir(directory.text, Opencode.home);
+        if (!dir.ok) {
+            errorLine.text = dir.error;
+            return;
+        }
+        check = directoryCheck.createObject(root, { command: ["test", "-d", dir.path] });
+        check.running = true;
     }
 
-    Component.onCompleted: Secrets.refresh()
-
-    component Field: StyledTextField {
-        id: f
-        Layout.alignment: Qt.AlignVCenter
-        implicitHeight: 30
-        topPadding: 0
-        bottomPadding: 0
-        leftPadding: 10
-        rightPadding: 10
-        verticalAlignment: TextInput.AlignVCenter
-        color: Colors.fgSurface
-        placeholderTextColor: Colors.inkDimmer
-        selectionColor: Colors.hairHot
-        selectedTextColor: Colors.fgSurface
-        background: Rectangle {
-            radius: Theme.ui.radius.sm
-            color: Colors.raised
-            border.width: 1
-            border.color: f.activeFocus ? Colors.lineOn : Colors.hairHot
+    Component {
+        id: directoryCheck
+        Process {
+            id: job
+            onExited: exitCode => {
+                if (root.check !== job)
+                    return;
+                const path = job.command[2];
+                root.check = null;
+                job.destroy();
+                if (exitCode !== 0) {
+                    errorLine.text = "Not a directory";
+                    return;
+                }
+                Preferences.setOpencodeDefaultDir(path);
+                directory.text = P.shortDir(path, Opencode.home);
+            }
         }
     }
 
-    component RowFrame: Item {
-        id: frame
-        default property alias content: frameRow.data
-        property bool showSeparator: false
-        property int gap: 12
-        Layout.fillWidth: true
-        implicitHeight: Math.max(50, frameRow.implicitHeight + 14)
+    Timer {
+        interval: 3000
+        running: !!root.check
+        onTriggered: {
+            root.cancelDirectory();
+            errorLine.text = "Directory check timed out";
+        }
+    }
 
-        RowLayout {
-            id: frameRow
+    Flickable {
+        anchors.fill: parent
+        visible: !picker.active
+        contentWidth: width
+        contentHeight: column.implicitHeight + 48
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        ScrollBar.vertical: PaneScrollBar {}
+
+        ColumnLayout {
+            id: column
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.leftMargin: 14
-            anchors.rightMargin: 14
-            spacing: frame.gap
-        }
+            anchors.top: parent.top
+            anchors.leftMargin: 26
+            anchors.rightMargin: 26
+            anchors.topMargin: 22
+            spacing: 0
 
-        Rectangle {
-            visible: frame.showSeparator
-            anchors.bottom: parent.bottom
-            width: parent.width
-            height: 1
-            color: Colors.line
-        }
-    }
-
-    ColumnLayout {
-        id: column
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.leftMargin: 26
-        anchors.rightMargin: 26
-        anchors.topMargin: 22
-        anchors.bottomMargin: 26
-        spacing: 0
-
-        GroupBox {
-            Item {
-                Layout.fillWidth: true
-                implicitHeight: heroRow.implicitHeight + 32
-
+            GroupBox {
                 RowLayout {
-                    id: heroRow
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: 16
-                    anchors.rightMargin: 16
-                    spacing: 16
+                    Layout.fillWidth: true
+                    Layout.margins: 16
+                    spacing: 12
 
-                    Rectangle {
-                        Layout.preferredWidth: 40
-                        Layout.preferredHeight: 40
-                        Layout.alignment: Qt.AlignVCenter
-                        radius: Theme.ui.radius.sm
-                        color: Colors.raised
-                        border.width: 1
-                        border.color: Colors.hairHot
-
-                        MaterialSymbol {
-                            anchors.centerIn: parent
-                            icon: "auto_awesome"
-                            iconRole: "lg"
-                            fontColor: Colors.fgSurface
-                        }
-                    }
+                    IconBadge { icon: "auto_awesome"; size: 40; iconRole: "lg"; on: true }
 
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        Layout.alignment: Qt.AlignVCenter
                         spacing: 1
 
                         StyledText {
                             Layout.fillWidth: true
                             role: "heading"
-                            text: "Gemini"
+                            text: "OpenCode"
                         }
 
                         StyledText {
                             Layout.fillWidth: true
                             role: "caption"
-                            text: "Opens from the bar's AI button"
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 3
+                            text: "Providers and keys are managed in OpenCode."
                         }
                     }
 
                     Chip {
-                        Layout.alignment: Qt.AlignVCenter
-                        text: root.keyStatus.text
-                        variant: root.keyStatus.variant
+                        text: root.status
+                        variant: root.connection.chip
                     }
                 }
             }
-        }
 
-        GroupLabel { text: "API key" }
+            GroupLabel { text: "Default model" }
 
-        GroupBox {
-            NoteRow {
-                visible: !Secrets.probing && !Secrets.available
-                iconSymbol: "key_off"
-                label: "No keyring available"
-                sub: "Install and start gnome-keyring to store the API key"
-            }
-
-            NoteRow {
-                visible: !Secrets.probing && Secrets.available && Secrets.locked
-                iconSymbol: "lock"
-                label: "Keyring locked"
-                sub: "Unlock the login keyring to use your API key"
-            }
-
-            RowFrame {
-                visible: Secrets.ready
-                gap: 8
-
-                Field {
-                    id: keyField
+            GroupBox {
+                RowLayout {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    echoMode: revealBtn.on ? TextInput.Normal : TextInput.Password
-                    text: Gemini.apiKey
-                    enabled: !Gemini.keyLoading
-                    placeholderText: "Paste your Gemini API key"
-                    onEditingFinished: root.saveKey(text)
-                }
-
-                CloseButton {
-                    outlined: true
-                    icon: "content_paste"
-                    onActivated: {
-                        keyField.forceActiveFocus();
-                        keyField.selectAll();
-                        keyField.paste();
-                        root.saveKey(keyField.text);
-                    }
-                }
-
-                CloseButton {
-                    id: revealBtn
-                    property bool on: false
-                    outlined: true
-                    icon: on ? "visibility_off" : "visibility"
-                    onActivated: on = !on
-                }
-            }
-
-            StyledText {
-                id: keyError
-                visible: text.length > 0
-                Layout.fillWidth: true
-                Layout.leftMargin: 14
-                Layout.rightMargin: 14
-                Layout.bottomMargin: 10
-                role: "caption"
-                text: ""
-                color: Colors.error
-                wrapMode: Text.WordWrap
-                maximumLineCount: 3
-            }
-        }
-
-        GroupLabel { text: "Model" }
-
-        GroupBox {
-            RowFrame {
-                Field {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    text: Preferences.geminiModel
-                    placeholderText: "gemini-2.5-flash"
-                    onEditingFinished: Preferences.setGeminiModel(text)
-                }
-            }
-        }
-
-        GroupLabel { text: "Generation" }
-
-        GroupBox {
-            SliderRow {
-                iconSymbol: "thermostat"
-                label: "Temperature"
-                value: Preferences.geminiTemperature / 2
-                valueText: Preferences.geminiTemperature.toFixed(2)
-                showSeparator: true
-                onMoved: v => Preferences.setGeminiTemperature(v * 2)
-            }
-
-            RowFrame {
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    spacing: 1
+                    Layout.margins: 12
+                    spacing: 12
 
                     StyledText {
                         Layout.fillWidth: true
-                        role: "bodyStrong"
-                        text: "Max tokens"
+                        Layout.minimumWidth: 0
+                        role: "body"
+                        textFormat: Text.PlainText
+                        text: Preferences.opencodeDefaultModel || "OpenCode default"
+                    }
+
+                    GhostButton {
+                        text: "Choose"
+                        onClicked: picker.active = true
+                    }
+                }
+            }
+
+            GroupLabel { text: "Default directory" }
+
+            GroupBox {
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.margins: 12
+                    spacing: 12
+
+                    StyledTextField {
+                        id: directory
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: root.defaultDirectory
+                        placeholderText: "Current session directory or ~"
+                        selectionColor: Colors.hairHot
+                        background: Rectangle {
+                            radius: Theme.ui.radius.sm
+                            color: Colors.raised
+                            border.color: directory.activeFocus ? Colors.lineOn : Colors.hairHot
+                        }
+                        onTextChanged: {
+                            root.cancelDirectory();
+                            errorLine.text = "";
+                        }
+                        onAccepted: root.saveDirectory()
+                    }
+
+                    GhostButton {
+                        available: !root.check && directory.text !== root.defaultDirectory
+                        text: "Save"
+                        onClicked: root.saveDirectory()
+                    }
+                }
+
+                StyledText {
+                    id: errorLine
+                    visible: text !== ""
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 14
+                    Layout.rightMargin: 14
+                    Layout.bottomMargin: 10
+                    role: "caption"
+                    color: Colors.error
+                }
+            }
+        }
+    }
+
+    Loader {
+        id: picker
+        anchors.fill: parent
+        active: false
+        focus: active
+
+        property var fetched: null
+        property var cancel: null
+        property string message: ""
+        readonly property bool canRefresh: Actions.canRefreshModels(cancel, Opencode.panelVisible, !!root.connection.online)
+
+        function stop(): void {
+            if (cancel)
+                cancel();
+            cancel = null;
+            message = "";
+        }
+
+        function refresh(): void {
+            if (!canRefresh)
+                return;
+            message = "";
+            cancel = Opencode.fetchSettingsModels(groups => {
+                picker.cancel = null;
+                if (groups)
+                    picker.fetched = groups;
+                if (!groups)
+                    picker.message = "Could not load models. Open the panel to connect.";
+                else if (!groups.length)
+                    picker.message = "No chat models available.";
+            });
+            if (!cancel)
+                message = "Open the OpenCode panel to load models.";
+        }
+
+        onActiveChanged: if (!active) stop()
+        Component.onDestruction: stop()
+        Keys.onEscapePressed: active = false
+
+        Connections {
+            target: Opencode
+            function onModelsChanged(): void {
+                picker.stop();
+                picker.fetched = null;
+            }
+        }
+
+        Timer {
+            interval: 5000
+            running: !!picker.cancel
+            onTriggered: {
+                picker.stop();
+                picker.message = "OpenCode did not respond.";
+            }
+        }
+
+        sourceComponent: Item {
+            Component.onCompleted: {
+                models.open();
+                if (!models.groups.length && !Opencode.panelVisible)
+                    picker.refresh();
+            }
+
+            GroupBox {
+                id: actions
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 16
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.margins: 10
+                    spacing: 12
+
+                    GhostButton {
+                        text: "Back"
+                        onClicked: picker.active = false
                     }
 
                     StyledText {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         role: "caption"
-                        text: "Empty = model default"
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 3
+                        text: picker.cancel ? "Loading models…" : picker.message
                     }
-                }
 
-                Field {
-                    Layout.preferredWidth: 120
-                    text: Preferences.geminiMaxTokens > 0 ? Preferences.geminiMaxTokens : ""
-                    placeholderText: "default"
-                    inputMethodHints: Qt.ImhDigitsOnly
-                    validator: IntValidator {
-                        bottom: 0
-                        top: 1000000
-                    }
-                    onEditingFinished: Preferences.setGeminiMaxTokens(parseInt(text) || 0)
-                }
-            }
-        }
-
-        GroupLabel { text: "Tools" }
-
-        GroupBox {
-            ToggleRow {
-                label: "Web search"
-                sub: "Google grounding"
-                checked: Preferences.geminiWebSearch
-                onToggled: Preferences.setGeminiWebSearch(!Preferences.geminiWebSearch)
-            }
-        }
-
-        GroupLabel { text: "System prompt" }
-
-        GroupBox {
-            RowFrame {
-                StyledTextArea {
-                    id: promptArea
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Layout.alignment: Qt.AlignVCenter
-                    text: Preferences.geminiSystemPrompt
-                    placeholderText: "Optional instruction for every reply"
-                    onSubmitted: promptArea.save()
-
-                    function save(): void {
-                        if (promptArea.text !== Preferences.geminiSystemPrompt)
-                            Preferences.setGeminiSystemPrompt(promptArea.text);
-                    }
-                    Component.onDestruction: promptArea.save()
-
-                    baseHeight: 30
-                    maxHeight: baseHeight + 2 * promptFm.height
-                    radius: Theme.ui.radius.sm
-                    color: Colors.raised
-                    border.width: 1
-                    border.color: textArea.activeFocus ? Colors.lineOn : Colors.hairHot
-                    textArea.leftPadding: 10
-                    textArea.rightPadding: 10
-                    textArea.selectionColor: Colors.hairHot
-                    textArea.selectedTextColor: Colors.fgSurface
-
-                    FontMetrics { id: promptFm; font: promptArea.textArea.font }
-
-                    Connections {
-                        target: promptArea.textArea
-                        function onEditingFinished(): void {
-                            promptArea.save();
+                    GhostButton {
+                        available: picker.canRefresh
+                        text: "Refresh"
+                        onClicked: {
+                            picker.forceActiveFocus();
+                            picker.refresh();
                         }
                     }
+                }
+            }
 
-                    Connections {
-                        target: GlobalStates
-                        function onControlCenterOpenChanged(): void {
-                            if (!GlobalStates.controlCenterOpen)
-                                promptArea.save();
-                        }
-                    }
+            ModelPicker {
+                id: models
+                anchors.top: actions.bottom
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                allowDefault: true
+                current: Preferences.opencodeDefaultModel
+                groups: picker.fetched ?? Opencode.models
+                onPicked: ref => {
+                    Preferences.setOpencodeDefaultModel(ref);
+                    picker.active = false;
                 }
             }
         }

@@ -56,7 +56,7 @@ ShellRoot {
                 Component.onCompleted: {
                     IdleManager.start();
                     ColorScheme.start();
-                    Gemini.bootstrap();
+                    Opencode.init();
                 }
 
                 MainBar {}
@@ -76,5 +76,6 @@ ShellRoot {
     }
 
     LockScreen {}
+    StatusIpc {}
 }
 

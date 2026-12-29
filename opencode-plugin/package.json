@@ -1,0 +1,13 @@
+{
+  "name": "opencode-desktop",
+  "version": "0.1.0",
+  "description": "OpenCode tools for reading and controlling this desktop through niri and Quickshell IPC",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.6.0"
+  }
+}

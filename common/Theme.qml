@@ -76,6 +76,8 @@ Singleton {
             return out;
         }
 
+        readonly property font code: Qt.font({ family: themeFont.family.mono, pixelSize: themeFont.roles.caption.px })
+
         readonly property var icons: {
             const r = themeFont.rem;
             const out = {};
@@ -91,6 +93,8 @@ Singleton {
         readonly property ThemePadding padding: ThemePadding {}
         readonly property int mainBarHeight: 40
         readonly property int sidePanelWidth: 400
+        readonly property int aiPanelWidth: 720
+        readonly property int aiRailWidth: 192
         readonly property int borderWidth: 1
         readonly property int iconSize: 24
 
@@ -169,6 +173,7 @@ Singleton {
 
     component FontFamily: QtObject {
         readonly property string inter: "Inter Nerd Font Propo"
+        readonly property string mono: "JetBrains Mono"
         readonly property string inter_thin:    "Inter Nerd Font Propo"
         readonly property string inter_regular: "Inter Nerd Font Propo"
         readonly property string inter_medium:  "Inter Nerd Font Propo"

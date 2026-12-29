@@ -29,12 +29,8 @@ Singleton {
     // ("showBarMotto": true) or change the default here, then reload the shell.
     property bool showBarMotto: false
 
-    property string geminiModel: "gemini-2.5-flash"
-    property real geminiTemperature: 1.0
-    property int geminiMaxTokens: 0
-    property string geminiSystemPrompt: ""
-    property bool geminiWebSearch: true
-    property string legacyGeminiApiKey: ""
+    property string opencodeDefaultModel: ""
+    property string opencodeDefaultDir: ""
     readonly property string homeDir: Quickshell.env("HOME")
     readonly property string preferenceCacheFile: root.homeDir + "/.cache/quickshell_preferences.json"
     readonly property string defaultWallpaperPath: Quickshell.shellPath("assets/default_paper.jpg")
@@ -104,35 +100,14 @@ Singleton {
         defaultAdapter.showBatteryPercentInBar = on;
     }
 
-    function clearLegacyGeminiApiKey(): void {
-        root.legacyGeminiApiKey = "";
-        defaultAdapter.geminiApiKey = "";
+    function setOpencodeDefaultModel(s: string): void {
+        root.opencodeDefaultModel = s;
+        defaultAdapter.opencodeDefaultModel = s;
     }
 
-    function setGeminiModel(model: string): void {
-        const m = model && model.length > 0 ? model : "gemini-2.5-flash";
-        root.geminiModel = m;
-        defaultAdapter.geminiModel = m;
-    }
-
-    function setGeminiTemperature(v: real): void {
-        root.geminiTemperature = Math.max(0, Math.min(2, v));
-        defaultAdapter.geminiTemperature = root.geminiTemperature;
-    }
-
-    function setGeminiMaxTokens(n: int): void {
-        root.geminiMaxTokens = Math.max(0, n);
-        defaultAdapter.geminiMaxTokens = root.geminiMaxTokens;
-    }
-
-    function setGeminiSystemPrompt(s: string): void {
-        root.geminiSystemPrompt = s;
-        defaultAdapter.geminiSystemPrompt = s;
-    }
-
-    function setGeminiWebSearch(on: bool): void {
-        root.geminiWebSearch = on;
-        defaultAdapter.geminiWebSearch = on;
+    function setOpencodeDefaultDir(s: string): void {
+        root.opencodeDefaultDir = s;
+        defaultAdapter.opencodeDefaultDir = s;
     }
 
     function recordLaunch(appId: string): void {
@@ -183,12 +158,8 @@ Singleton {
         property bool showBatteryPercentInBar: true
         property bool showBarMotto: false
 
-        property string geminiApiKey: ""
-        property string geminiModel: "gemini-2.5-flash"
-        property real geminiTemperature: 1.0
-        property int geminiMaxTokens: 0
-        property string geminiSystemPrompt: ""
-        property bool geminiWebSearch: true
+        property string opencodeDefaultModel: ""
+        property string opencodeDefaultDir: ""
     }
 
     Io.Process {
@@ -237,12 +208,8 @@ Singleton {
             root.showBatteryPercentInBar = defaultAdapter.showBatteryPercentInBar;
             root.showBarMotto = defaultAdapter.showBarMotto;
 
-            root.legacyGeminiApiKey = defaultAdapter.geminiApiKey || "";
-            root.geminiModel = defaultAdapter.geminiModel || "gemini-2.5-flash";
-            root.geminiTemperature = defaultAdapter.geminiTemperature;
-            root.geminiMaxTokens = defaultAdapter.geminiMaxTokens;
-            root.geminiSystemPrompt = defaultAdapter.geminiSystemPrompt;
-            root.geminiWebSearch = defaultAdapter.geminiWebSearch;
+            root.opencodeDefaultModel = defaultAdapter.opencodeDefaultModel || "";
+            root.opencodeDefaultDir = defaultAdapter.opencodeDefaultDir || "";
 
             root.isLoaded = true;
             tightenPrefs.running = true;
@@ -271,19 +238,6 @@ Singleton {
             defaultAdapter.pinnedAppsJson = "[]";
             root.appUsage = ({});
             root.pinnedApps = [];
-
-            defaultAdapter.geminiApiKey = "";
-            defaultAdapter.geminiModel = "gemini-2.5-flash";
-            defaultAdapter.geminiTemperature = 1.0;
-            defaultAdapter.geminiMaxTokens = 0;
-            defaultAdapter.geminiSystemPrompt = "";
-            defaultAdapter.geminiWebSearch = true;
-            root.legacyGeminiApiKey = "";
-            root.geminiModel = "gemini-2.5-flash";
-            root.geminiTemperature = 1.0;
-            root.geminiMaxTokens = 0;
-            root.geminiSystemPrompt = "";
-            root.geminiWebSearch = true;
 
             defaultAdapter.idleAcJson = JSON.stringify(root.defaultIdleSet);
             defaultAdapter.idleBatteryJson = JSON.stringify(root.defaultIdleSet);

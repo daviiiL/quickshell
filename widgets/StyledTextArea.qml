@@ -8,6 +8,7 @@ Rectangle {
     property alias text: area.text
     property alias placeholderText: area.placeholderText
     property alias textArea: area
+    property bool submitOnAutoRepeat: true
     property int maxHeight: 132
     property int baseHeight: 38
 
@@ -48,7 +49,8 @@ Rectangle {
             Keys.onPressed: event => {
                 if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
                     event.accepted = true;
-                    root.submitted();
+                    if (!event.isAutoRepeat || root.submitOnAutoRepeat)
+                        root.submitted();
                 }
             }
         }

@@ -16,7 +16,7 @@ Text {
 
     property bool _completed: false
     onRoleChanged: if (_completed) checkRole()
-    Component.onCompleted: { _completed = true; checkRole(); }
+    Component.onCompleted: { _completed = true; checkRole(); measureNaturalLine(); }
     function checkRole(): void {
         if (Theme.font.roles[role] === undefined)
             console.warn("[StyledText] unknown role", role);
@@ -30,9 +30,18 @@ Text {
         : root.roleFont.letterSpacing
     font.capitalization: root.caps ? Font.AllUppercase : Font.MixedCase
     readonly property bool _richFlow: root.textFormat === Text.RichText || root.textFormat === Text.MarkdownText
-    lineHeight: root._richFlow
-        ? root.roleMetrics.lineHeight / root.roleMetrics.px
-        : root.roleMetrics.lineHeight
+    property FontMetrics _naturalLine: null
+    on_RichFlowChanged: measureNaturalLine()
+    function measureNaturalLine(): void {
+        if (!root._richFlow || root._naturalLine)
+            return;
+        const metrics = Qt.createQmlObject("import QtQuick; FontMetrics {}", root);
+        metrics.font = Qt.binding(() => root.font);
+        root._naturalLine = metrics;
+    }
+    lineHeight: !root._richFlow
+        ? root.roleMetrics.lineHeight
+        : root._naturalLine ? root.roleMetrics.lineHeight / root._naturalLine.lineSpacing : 1
     lineHeightMode: root._richFlow ? Text.ProportionalHeight : Text.FixedHeight
     color: Colors[root.roleMetrics.color]
 

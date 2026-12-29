@@ -1,0 +1,68 @@
+pragma Singleton
+
+import QtQuick
+import qs.common
+
+QtObject {
+    enum Role { Default, Primary, Alert, Warning, Success, Subtle }
+    enum Layout { Plain, Rail, Menu, Sheet, Caption, Composer, Pager, Inline, Field }
+
+    readonly property var railRow: ({ role: "bodyStrong", icon: "md", inset: 8 + Theme.ui.mainBarHairWidth,
+        spacing: 9, height: Math.max(32, Theme.font.roles.bodyStrong.lineHeight + 12), noteLimit: 72 })
+    readonly property var menuRow: ({ role: "body", icon: "sm", inset: 9,
+        spacing: 9, height: Math.max(30, Theme.font.roles.body.lineHeight + 10) })
+    readonly property var sheetRow: ({ role: "body", icon: "md", inset: 8,
+        spacing: 10, height: Math.max(32, Theme.font.roles.body.lineHeight + 12), tooltip: true })
+
+    function row(preset: int): var {
+        return preset === PanelTheme.Rail ? railRow : preset === PanelTheme.Menu ? menuRow : sheetRow;
+    }
+
+    readonly property var actions: ({
+        new: { icon: "add", label: "New" },
+        model: { icon: "smart_toy", label: "Model" },
+        effort: { icon: "speed", label: "Effort" },
+        compact: { icon: "compress", label: "Compact" },
+        export: { icon: "download", label: "Export" },
+        dock: { icon: "dock_to_right", label: "Dock Left" },
+        detach: { icon: "open_in_new", label: "Detach" },
+        deleteSession: { icon: "delete", label: "Close Session", armedLabel: "Confirm", role: PanelTheme.Alert },
+        closePanel: { icon: "left_panel_close", label: "Close Panel" },
+        send: { icon: "arrow_forward", label: "Send" },
+        stop: { icon: "stop", label: "Stop" },
+        once: { label: "Once", role: PanelTheme.Primary },
+        always: { label: "Always" },
+        reject: { label: "Reject" },
+        clear: { label: "Clear" },
+        retry: { label: "Retry" },
+        retryHistory: { label: "Retry history" },
+        copy: { icon: "content_copy", label: "Copy" }
+    })
+
+    readonly property color alert: Colors.error
+    readonly property color primary: Colors.primary
+    readonly property color warning: Colors.warning
+    readonly property color success: Colors.live
+    readonly property color muted: Colors.inkFaint
+
+    function accent(role: int): color {
+        switch (role) {
+        case PanelTheme.Alert: return alert;
+        case PanelTheme.Primary: return primary;
+        case PanelTheme.Warning: return warning;
+        case PanelTheme.Success: return success;
+        case PanelTheme.Subtle: return Colors.inkDimmer;
+        default: return Colors.inkDim;
+        }
+    }
+
+    function statusRole(tone: string): int {
+        switch (tone) {
+        case "err": return PanelTheme.Alert;
+        case "warn": return PanelTheme.Warning;
+        case "work": return PanelTheme.Primary;
+        case "live": return PanelTheme.Success;
+        default: return PanelTheme.Default;
+        }
+    }
+}

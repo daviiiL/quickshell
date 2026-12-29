@@ -1,0 +1,2546 @@
+pragma Singleton
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.services.opencode
+import "OpencodeProtocol.js" as P
+import "opencode/Api.js" as Api
+import "../common/Markdown.js" as Markdown
+
+Singleton {
+    id: root
+
+    readonly property string connection: link.connection
+    readonly property string errorText: link.errorText
+    readonly property string serverVersion: link.serverVersion
+    readonly property string home: Quickshell.env("HOME") || ""
+
+    property bool panelVisible: false
+    readonly property bool wanted: panelVisible
+    readonly property bool online: panelVisible && connection === "online"
+
+    property var sessions: []
+    readonly property int activeIndex: P.indexOfKey(sessions, _activeKey)
+    readonly property var activeSession: sessions[activeIndex] ?? null
+    readonly property bool loadingHistory: {
+        const load = _messageLoads[activeSession?.sessionID];
+        return online && !!load?.open && !load.earlier;
+    }
+    readonly property bool anyBusy: sessions.some(s => P.isBusy(s.status))
+    readonly property bool attention: sessions.some(s => !!(s.permission || s.form))
+    property bool detached: false
+    property var models: []
+    property var recentDirs: []
+    property var history: []
+
+    signal event(var ev)
+    signal reconnected()
+    signal toast(string text)
+    signal composeText(string text, string sessionID)
+    signal editsReleased()
+    signal replyFailed(string requestID)
+
+    readonly property var acting: actions.acting
+    readonly property bool canCompact: _canCompact(activeSession)
+    readonly property var answered: pending.answers(_activeKey)
+    readonly property var askers: pending.askers
+
+    readonly property string _statePath: home + "/.local/state/quickshell/opencode-panel.json"
+    property int _activeKey: 0
+    property var _apiModels: []
+    property var _modelLoad: null
+    property var _serverDefault: null
+    property var _historyRaw: []
+    property string _historyDirectory: ""
+    property var _openingSessions: Object.create(null)
+    property var _doneUnseen: ({})
+    property var _touched: ({})
+    property var _statusAccepted: ({})
+    property var _usageReads: ({})
+    property var _idle: ({})
+    property var _displayRead: null
+    property var _displayDeliveries: null
+    property var _syncActivity: null
+    property var _observations: ({})
+    property var _metadata: ({})
+    property bool _syncing: false
+    property var _messageLoads: ({})
+    property var _earlierDemand: null
+    property var _reload: ({})
+    property var _sending: ({})
+    property var _recovery: null
+    property var _deferred: []
+    property string _livePart: ""
+    readonly property int waitingCount: _deferred.length
+    readonly property int queuedCount: activeSession?.messages.filter(row => row.inbox).length || 0
+    readonly property bool recoveryFailed: !!_recovery?.failed
+    readonly property bool canRetryHistory: recoveryFailed || (!_recovery && !!activeSession?.refreshFailed && !!_idle[activeSession.sessionID])
+    property var _promptTurns: ({})
+    property var _submitted: []
+    property var _starting: ({})
+    property var _creating: ({})
+    property var _deleting: ({})
+    property var _edits: ({})
+    property int _keySeq: 0
+    property int _viewSeq: 0
+    property int _promptSeq: 0
+    property int _historyGen: 0
+    property var _historyCancel: null
+    property bool _stateLoaded: false
+    property string _desiredState: ""
+    property string _writingState: ""
+    property string _savedState: ""
+
+    Component.onCompleted: _loadState()
+    onEvent: ev => _onEvent(ev)
+    onPanelVisibleChanged: {
+        if (panelVisible)
+            _persist();
+        else
+            exporter.cancel();
+    }
+
+    function init(): void {}
+
+    function retry(): void {
+        link.retry();
+    }
+
+    function fetchSettingsModels(done: var): var {
+        return link.readModels(done);
+    }
+
+    function openLink(url: string): void {
+        const safe = Markdown.safeUrl(url);
+        if (safe)
+            Qt.openUrlExternally(safe);
+        else
+            toast("Blocked link: " + Markdown.blockReason(url));
+    }
+
+    function request(method: string, path: string, body: var, cb: var): void {
+        if (!online)
+            return;
+        if (method === "GET" || !cb) {
+            link.request(method, path, body, cb);
+            return;
+        }
+        const gen = link.generation;
+        link.request(method, path, body, (ok, data, status, cursor, dispatched) => {
+            const delayed = !online;
+            _whenOnline(() => cb(ok, data, status, gen, dispatched, delayed));
+        });
+    }
+
+    function _whenOnline(finish: var): void {
+        if (online)
+            finish();
+        else
+            _submitted.push(finish);
+    }
+
+    Link {
+        id: link
+        wanted: root.wanted
+        onGenerationChanged: {
+            root._abandonRecovery();
+            actions.invalidate();
+            root._openingSessions = Object.create(null);
+            root.clearDirectoryHistory();
+            root._resetHistory();
+            root._idle = {};
+            root._syncActivity = null;
+            root._metadata = {};
+            root._syncing = false;
+            metadataWait.stop();
+            metadataRetry.stop();
+            startingWatch.stop();
+            promptWatch.stop();
+            createWatch.stop();
+            root._starting = {};
+            pending.cancel();
+        }
+        onEvent: ev => root.event(ev)
+        onReconnected: root.reconnected()
+    }
+
+    Export {
+        id: exporter
+        link: link
+        directory: root.home + "/Downloads"
+        onDone: path => root._whenOnline(() => root.toast("Saved " + P.shortDir(path, root.home)))
+        onFailed: reason => root._whenOnline(() => root.toast("Could not export the session: " + reason))
+    }
+
+    Clipboard {
+        id: clipboard
+        shown: root.panelVisible
+    }
+
+    MessageActions {
+        id: actions
+        link: link
+        prompts: root._sending
+        activityObserver: id => root._activityObserver(id)
+        sessionFor: id => root._session(id)
+        reading: id => root._messageLoads[id]
+        active: root.online
+        activeID: root.activeSession ? root.activeSession.sessionID : ""
+        onTold: text => root._whenOnline(() => root.toast(text))
+        onStale: sessionID => root._loadMessages(sessionID, true)
+        onMissingAnswer: (sessionID, messageID) => root._patch(sessionID, P.unbindAnswer(root._session(sessionID), messageID))
+        onStaged: (sessionID, revert) => root._patch(sessionID, { revert: revert })
+        onReverted: (sessionID, messageID, repair) => {
+            const i = root._indexOf(sessionID);
+            if (i >= 0) {
+                const load = root._messageLoads[sessionID];
+                const retained = !!load?.proof;
+                if (retained && repair) {
+                    load.proof = null;
+                    load.repair = repair;
+                }
+                root._showActionHistory(sessionID, null, messageID, retained);
+                if (retained && repair && root._messageLoads[sessionID] === load
+                        && root.sessions[root._indexOf(sessionID)]?.earlier !== "")
+                    root._loadMessages(sessionID, true);
+            }
+            root._loadUsage(sessionID);
+        }
+        onCheckedHistory: (sessionID, messages) => root._showActionHistory(sessionID, messages)
+        onCompose: (sessionID, text, context, refresh) => root._actionResult(sessionID, text, context, false, refresh)
+        onResend: (sessionID, text, context) => root._actionResult(sessionID, text, context, true, true)
+        onForked: (info, background) => root._addSession(info, background)
+    }
+
+    Pending {
+        id: pending
+        link: link
+        sessions: root.sessions
+        touched: root._touched
+        shown: root.online
+        onTold: text => root.toast(text)
+        onReplyFailed: requestID => root.replyFailed(requestID)
+        onActiveObserved: running => root._invalidateCreations(id => id in running)
+        onActive: (running, marks, stamp) => root._reconcile(running, marks, null, stamp)
+        onListed: updates => {
+            root.sessions = root.sessions.map((s, i) => {
+                const next = updates.find(tab => tab.key === s.key);
+                return next ? P.markUnseen(s, next, i === root.activeIndex) : s;
+            });
+            root._shown();
+        }
+    }
+
+    function _indexOf(sessionID: string): int {
+        for (let i = 0; sessionID && i < sessions.length; ++i)
+            if (sessions[i].sessionID === sessionID)
+                return i;
+        return -1;
+    }
+
+    function _tab(id: string): var {
+        return sessions[_indexOf(id)];
+    }
+
+    function _owns(id: string, key: int): bool {
+        return _tab(id)?.key === key;
+    }
+
+    function _put(index: int, next: var): void {
+        if (acting[next.sessionID] && next.messages !== sessions[index]?.messages)
+            actions.observeSelection(next);
+        const list = sessions.slice();
+        list[index] = next;
+        sessions = list;
+    }
+
+    function _patch(sessionID: string, fields: var): bool {
+        const i = _indexOf(sessionID);
+        if (i >= 0)
+            _put(i, Object.assign({}, sessions[i], fields));
+        return i >= 0;
+    }
+
+    function _touch(sessionID: string): void {
+        _touched[sessionID] = (_touched[sessionID] || 0) + 1;
+        _retireResult(sessionID);
+    }
+
+    function _defaultDir(): string {
+        const dir = P.normalizeDir(Preferences.opencodeDefaultDir || home, home);
+        return dir.ok ? dir.path : home;
+    }
+
+    function _resolveModel(ref: string): string {
+        return P.resolveModel(ref, _apiModels, null) || P.resolveModel(Preferences.opencodeDefaultModel, _apiModels, _serverDefault);
+    }
+
+    function _draft(directory: string, model: string): var {
+        const ref = online && !_modelLoad && _apiModels.length ? _resolveModel(model) : model;
+        return Object.assign(P.newSession(directory, ref), { key: ++_keySeq });
+    }
+
+    function _live(sessionID: string, info: var): var {
+        const s = Object.assign(P.newSession(_directoryOf(info), ""), { key: ++_keySeq, sessionID: sessionID, status: "idle" });
+        return info ? P.observeActivity(Object.assign(s, _infoFields(info, s), { revert: P.revertOf(info) }), info.time) : s;
+    }
+
+    function _directoryOf(info: var): string {
+        const dir = info?.location?.directory;
+        return typeof dir === "string" && dir.startsWith("/") ? dir : "";
+    }
+
+    function _updateDirectory(id: string, directory: string, moved: bool): void {
+        const tab = _session(id);
+        if (!directory || (!moved && (!tab || tab.directory === directory)))
+            return;
+        if (moved && _openingSessions[id])
+            _openingSessions[id].directory = directory;
+        if (tab)
+            _patch(id, moved ? { directory, moveStamp: {} } : { directory });
+        if (!_historyDirectory || (!moved && !tab?.directory))
+            return;
+        if (_historyDirectory === directory || _historyDirectory === tab?.directory
+                || (!tab?.directory && _historyCancel) || _historyRaw.some(item => item.sessionID === id))
+            loadHistory(_historyDirectory);
+    }
+
+    function _infoFields(info: var, session: var): var {
+        if (typeof info.parentID === "string" && info.parentID)
+            pending.noteParent(info.id, info.parentID);
+        return {
+            title: typeof info.title === "string" ? info.title : session.title,
+            model: P.formatModelRef(info.model) || session.model,
+            cost: typeof info.cost === "number" ? info.cost : session.cost
+        };
+    }
+
+    function _loadState(): void {
+        const state = P.parseState(stateFile.text());
+        const list = state.tabs.map(tab => tab.sessionID ? _live(tab.sessionID, null) : _draft(tab.draft.directory, tab.draft.model));
+        if (!list.length)
+            list.push(_draft(_defaultDir(), ""));
+        detached = state.detached;
+        const first = list[Math.min(state.active, list.length - 1)];
+        first.lastViewed = ++_viewSeq;
+        sessions = list;
+        _activeKey = first.key;
+        _stateLoaded = true;
+        if (panelVisible)
+            _persist();
+    }
+
+    function _persist(): void {
+        if (!_stateLoaded)
+            return;
+        _desiredState = P.serializeState(sessions, activeIndex, detached);
+        _writeState();
+    }
+
+    function _writeState(): void {
+        if (!panelVisible || _writingState || _desiredState === _savedState)
+            return;
+        _writingState = _desiredState;
+        stateWriter.command = ["sh", "-c", 'umask 077; mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1.tmp" && mv -f "$1.tmp" "$1"', "sh", _statePath, _writingState];
+        stateWriter.running = true;
+    }
+
+    function _listChanged(): void {
+        history = _historyRaw.map(h => Object.assign({}, h, { open: _indexOf(h.sessionID) >= 0 }));
+        _persist();
+    }
+
+    function _removeAt(index: int, load: bool): void {
+        const held = _deferred[0]?.key === sessions[index].key ? _deferred : null;
+        if (held) {
+            _deferred = [];
+            sessions = sessions.concat([_draft(sessions[index].directory, "")]);
+        } else if (sessions.length === 1)
+            sessions = sessions.concat([_draft(_defaultDir(), "")]);
+        const r = P.removeEntry(sessions, index, _activeKey);
+        const id = r.gone.sessionID;
+        actions.forget(id);
+        _cancelMessages(id);
+        P.invalidateTextGenerations(r.gone);
+        delete _edits[id];
+        delete _edits["draft:" + r.gone.key];
+        [_doneUnseen, _touched, _statusAccepted, _usageReads, _idle, _reload, _starting, _observations, _promptTurns].forEach(map => delete map[id]);
+        if (_sending[id])
+            _sending[id].items.forEach(item => { item.owner = null; item.text = ""; });
+        _retireCreation(r.gone.key);
+        _activeKey = held ? r.sessions[r.sessions.length - 1].key : r.activeKey;
+        sessions = r.sessions;
+        if (held)
+            _keepEdit("draft:" + _activeKey, held.map(item => item.text).join("\n\n"), null);
+        if (r.wasActive)
+            _activated(load, false);
+        else
+            _listChanged();
+        if (_metadata[id]?.tab.key === r.gone.key)
+            _metadata[id].finish();
+    }
+
+    function _removeByID(sessionID: string, load: bool): void {
+        const i = _indexOf(sessionID);
+        if (i >= 0)
+            _removeAt(i, load);
+    }
+
+    function _trim(): void {
+        const kept = P.evictTranscripts(sessions, _activeKey, _sending);
+        if (kept === sessions)
+            return;
+        kept.forEach((s, i) => {
+            if (s !== sessions[i]) {
+                if (acting[s.sessionID])
+                    actions.observeSelection(sessions[i], s.messages);
+                P.invalidateTextGenerations(sessions[i]);
+            }
+        });
+        sessions = kept;
+    }
+
+    function _cancelMessages(id: string, keepDemand = false): void {
+        if (!keepDemand && _earlierDemand?.id === id)
+            _earlierDemand = null;
+        const load = _messageLoads[id];
+        delete _messageLoads[id];
+        if (load?.open)
+            _messageLoadsChanged();
+        if (load?.cancel)
+            load.cancel();
+        if (load?.earlier)
+            _patch(id, { loadingEarlier: false });
+    }
+
+    function _resetHistory(keepDemand = false): void {
+        provisionalWait.cancel();
+        _displayDeliveries = null;
+        _usageReads = {};
+        _displayRead = null;
+        if (!keepDemand)
+            _earlierDemand = null;
+        Object.keys(_messageLoads).forEach(id => _cancelMessages(id, keepDemand));
+        _reload = {};
+        const clean = sessions.map(s => {
+            if (s.terminalRow)
+                s = P.retireTerminal(s, true);
+            if (online && s.key === _activeKey)
+                return P.resumeTranscript(P.pauseTranscript(s, false), true);
+            P.invalidateTextGenerations(s);
+            const displaced = s.textCursor?.state === "live" && (s.key !== _activeKey || s.inheritedText?.has(s.textCursor.id));
+            if (!displaced && !s.pausedText && !s.inheritedText && !s.pendingTurn?.continuing)
+                return s;
+            const next = Object.assign({}, s, { pausedText: null, inheritedText: null });
+            P.endContinuation(next);
+            if (displaced) {
+                delete next.textCursor;
+                delete next.skippedText;
+            }
+            return next;
+        });
+        if (clean.some((s, i) => s !== sessions[i]))
+            sessions = clean;
+    }
+
+    function _activated(load: bool, checked: bool, switched = false): void {
+        if ((_recovery && _recovery.key !== _activeKey) || (_deferred.length && _deferred[0].key !== _activeKey))
+            _abandonRecovery();
+        _displayDeliveries = null;
+        _displayRead = null;
+        if (_earlierDemand?.key !== _activeKey)
+            _earlierDemand = null;
+        Object.keys(_messageLoads).forEach(id => {
+            if (!_messageLoads[id].action)
+                _cancelMessages(id, true);
+        });
+        _reload = {};
+        const s = activeSession;
+        if ((load || _syncing) && online && s?.sessionID && !_recovery
+                && (_syncing || s.recoveredGeneration !== link.generation || s.unseen || !s.confirmed || s.skippedText
+                    || (switched && s.executing && (s.textCursor?.state === "live" || s.pendingTurn?.continuing))
+                    || _messageLoads[s.sessionID]?.proof))
+            _beginRecovery(s);
+        if (s)
+            _put(activeIndex, Object.assign({}, P.resumeTranscript(s, !!_recovery), { unseen: false, lastViewed: ++_viewSeq }));
+        _trim();
+        _shown();
+        if (load && online) {
+            if (!checked && s?.sessionID && !_metadata[s.sessionID])
+                _checkSession(s.sessionID);
+            if (!_syncing)
+                _loadActive();
+        }
+        _listChanged();
+    }
+
+    function _shown(): void {
+        const s = activeSession;
+        if (!online || _syncing || !s || !_doneUnseen[s.sessionID] || s.status !== "idle" || s.permission || s.form)
+            return;
+        delete _doneUnseen[s.sessionID];
+        _put(activeIndex, Object.assign({}, s, { doneAt: Date.now() }));
+    }
+
+    function _sync(): void {
+        _syncing = true;
+        for (const id in _observations)
+            _settleTurn(id);
+        const submitted = _submitted;
+        _submitted = [];
+        submitted.forEach(finish => finish());
+        _checkPrompts();
+        for (const key in _creating)
+            _verifyCreation(_creating[key]);
+        if (Object.keys(_creating).length)
+            createWatch.start();
+        const activity = {};
+        refreshLists();
+        const tabs = sessions.filter(s => s.sessionID);
+        const batch = _metadata = {};
+        _syncActivity = null;
+        metadataRetry.stop();
+        metadataWait.restart();
+        const after = () => {
+            metadataWait.stop();
+            metadataRetry.stop();
+            _syncActivity = activity;
+            pending.refresh(true);
+        };
+        tabs.forEach(tab => {
+            const id = tab.sessionID;
+            const entry = batch[id] = { tab, activity, mark: _touched[id], failures: 0 };
+            entry.finish = () => {
+                if (_metadata[id] !== entry)
+                    return;
+                delete batch[id];
+                if (!Object.keys(batch).length)
+                    after();
+            };
+        });
+        if (!tabs.length)
+            after();
+        tabs.forEach(tab => _checkMetadata(tab.sessionID));
+    }
+
+    function _checkMetadata(id: string): void {
+        const entry = _metadata[id];
+        if (!entry || !online)
+            return;
+        entry.retry = false;
+        actions.check(id, (ok, data, status) => {
+            if (!online || _metadata[id] !== entry)
+                return;
+            const i = _indexOf(id);
+            const tab = entry.tab;
+            if (i < 0 || sessions[i].key !== tab.key) {
+                entry.finish();
+                return;
+            }
+            if (status === 404 || status === 400) {
+                if (status === 404 && activeSession?.key === tab.key)
+                    toast("Sorry, this session has been deleted.");
+                _removeByID(id, false);
+                return;
+            }
+            if (!ok || !P.validActivity(data, id)) {
+                if (status && ++entry.failures >= 3) {
+                    link.syncFailed("Could not check the open sessions");
+                    return;
+                }
+                entry.retry = true;
+                metadataRetry.start();
+                return;
+            }
+            const current = sessions[i];
+            const fields = _infoFields(data, current);
+            for (const name in fields)
+                if (current[name] !== tab[name])
+                    delete fields[name];
+            if (entry.mark === _touched[id])
+                entry.activity[id] = true;
+            _put(i, Object.assign({}, current, fields));
+            entry.finish();
+        });
+    }
+
+    function _restoreDeferred(): void {
+        const held = _deferred;
+        _deferred = [];
+        if (held.length && P.indexOfKey(sessions, held[0].key) >= 0)
+            _keepEdit(held[0].id, held.map(item => item.text).join("\n\n"), null);
+    }
+
+    function _restoreUnconfirmed(attempt: var): void {
+        for (const item of attempt?.unconfirmed || []) {
+            if (item.state !== "accepted" && _owns(attempt.id, attempt.key))
+                _keepEdit(attempt.id, item.text, item.owner);
+            item.text = "";
+            item.owner = null;
+        }
+    }
+
+    function _abandonRecovery(): void {
+        const attempt = _recovery;
+        _recovery = null;
+        _restoreUnconfirmed(attempt);
+        _livePart = "";
+        if (attempt?.cancel)
+            attempt.cancel();
+        _restoreDeferred();
+    }
+
+    function _beginRecovery(tab: var): void {
+        _abandonRecovery();
+        if (!tab?.sessionID)
+            return;
+        const attempt = { key: tab.key, id: tab.sessionID, generation: link.generation,
+            inbox: new Map(), cancelled: new Set(), changes: new Map() };
+        _recovery = attempt;
+        attempt.cancel = Api.read(link, Api.inbox(attempt.id), (ok, rows) => {
+            if (_recovery !== attempt || !online || attempt.generation !== link.generation)
+                return;
+            attempt.inboxReady = true;
+            const users = ok ? P.pendingUsers(rows, attempt.id, attempt.cancelled) : null;
+            attempt.inboxFailed = !users;
+            if (users)
+                attempt.inbox = users;
+            else if (ok)
+                attempt.incompatible = true;
+            if (attempt.publish)
+                attempt.publish();
+        });
+    }
+
+    function retryHistory(): void {
+        if (!online || !canRetryHistory || !activeSession?.sessionID)
+            return;
+        _beginRecovery(activeSession);
+        _loadMessages(activeSession.sessionID);
+    }
+
+    function _releaseRecovery(attempt: var, ok: bool): void {
+        if (_recovery !== attempt)
+            return;
+        _restoreUnconfirmed(attempt);
+        if (!ok) {
+            _recovery = { key: attempt.key, id: attempt.id, failed: true };
+            _restoreDeferred();
+            return;
+        }
+        _recovery = null;
+        _drainDeferred();
+    }
+
+    function _drainDeferred(): void {
+        const item = _deferred[0];
+        if (!item || _recovery || _waitingForPrompt(item.id))
+            return;
+        if (activeSession?.key !== item.key || !online) {
+            _restoreDeferred();
+            return;
+        }
+        _deferred = _deferred.slice(1);
+        if (!_submit(item.text, true)) {
+            _deferred = [item].concat(_deferred);
+            _restoreDeferred();
+        }
+    }
+
+    function _loadActive(idleRepair = null, reads = { history: true, usage: true }): void {
+        const s = activeSession;
+        if (!panelVisible || !s || !s.sessionID)
+            return;
+        if (reads.history)
+            _loadMessages(s.sessionID, false, "", idleRepair);
+        if (reads.usage && activeSession?.key === s.key && (!idleRepair || _idle[s.sessionID] === idleRepair))
+            _loadUsage(s.sessionID, idleRepair);
+        if (!reads.history)
+            _resumeEarlier();
+    }
+
+    function _beginDisplayRead(tab: var, field: string, repair: var, afterEvent = false): var {
+        if (_displayRead?.key !== tab.key || _displayRead.local)
+            _displayRead = { key: tab.key };
+        const prior = _displayRead[field], idle = _idle[tab.sessionID];
+        const retry = !!repair && prior?.state === "invalidated" && !prior.preStatus;
+        const read = { state: "pending", idle, repair, retry, preStatus: !idle && !afterEvent };
+        _displayRead[field] = read;
+        return read;
+    }
+
+    function _claimIdleReads(id: string): var {
+        const idle = _idle[id];
+        const history = _displayRead?.history, usage = _displayRead?.usage;
+        const claim = (read, required) => {
+            if (!read || read.preStatus)
+                return !idle || required;
+            if (read.retry && read.idle === idle)
+                return false;
+            if (read.state === "pending")
+                read.claimed = true;
+            return read.state === "invalidated" && (required || !!read.claimed);
+        };
+        const needHistory = claim(history, !idle);
+        const needUsage = claim(usage, needHistory);
+        return needHistory || needUsage ? { history: needHistory, usage: needUsage } : null;
+    }
+
+    function loadEarlier(key: int, demand = {}): void {
+        const s = activeSession;
+        if (!online || !s || s.key !== key || !s.sessionID || !s.earlier || demand.cancelled)
+            return;
+        _earlierDemand = { key, id: s.sessionID, demand };
+        _resumeEarlier();
+    }
+
+    function _resumeEarlier(): void {
+        const waiting = _earlierDemand, s = activeSession;
+        if (!waiting)
+            return;
+        if (!online || waiting.demand.cancelled || s?.key !== waiting.key || s.sessionID !== waiting.id || !s.earlier) {
+            _earlierDemand = null;
+            return;
+        }
+        if (_syncing || _waitingForPrompt(waiting.id) || _messageLoads[waiting.id] || (_reload[waiting.id] === "deferred" && !s.refreshFailed))
+            return;
+        _loadMessages(waiting.id, false, s.refreshFailed ? "" : s.earlier);
+    }
+
+    function _expectsTurn(s: var): bool {
+        return s.executing || s.provisional || (P.isBusy(s.status) && s.status !== "compacting");
+    }
+
+    function _loadMessages(sessionID: string, action = false, earlier = "", idleRepair = null): void {
+        const tab = _tab(sessionID);
+        const previous = _messageLoads[sessionID];
+        const background = tab && tab.key !== _activeKey;
+        if (recoveryFailed && _recovery.id === sessionID && !action && !previous?.action)
+            return;
+        if (!online || !tab || (earlier && earlier !== tab.earlier) || (background && !action && !previous?.action))
+            return;
+        _cancelMessages(sessionID, true);
+        const gen = link.generation;
+        const proof = actions.beginHistory(sessionID);
+        const raw = !!proof || (tab.earlier === "" && (action || !!previous?.action));
+        if (!online || gen !== link.generation || !_owns(sessionID, tab.key) || _messageLoads[sessionID]
+                || (!raw && tab.key !== _activeKey))
+            return;
+        const load = _messageLoads[sessionID] = {
+            earlier,
+            idleRepair: !raw && (!previous || previous.earlier) ? idleRepair : null,
+            action: raw,
+            proof, repair: proof ? null : previous?.repair, live: !proof && previous?.live,
+            beforeCut: !proof && previous?.beforeCut
+        };
+        const waiting = () => load.proof ? _sending[sessionID] : _waitingForPrompt(sessionID);
+        if (waiting()) {
+            _cancelMessages(sessionID, true);
+            _reload[sessionID] = "deferred";
+            if (proof)
+                proof(null);
+            return;
+        }
+        const newest = !earlier && tab.key === _activeKey;
+        const eligible = !load.live && !_expectsTurn(tab);
+        const idle = eligible && _idle[sessionID];
+        const display = newest && !raw && eligible ? _beginDisplayRead(tab, "history", idleRepair) : null;
+        if (newest && !display)
+            _displayRead = null;
+        const dispatched = tab.messages;
+        const before = load.beforeCut || dispatched;
+        const parts = actions.textParts(sessionID);
+        if (newest && !raw && !load.beforeCut)
+            P.resumeReceipts(tab, parts);
+        const receipts = P.textReceipts(parts, earlier && !tab.pendingTurn?.prompt && !tab.sentPrompt);
+        const current = () => {
+            const owner = _tab(sessionID);
+            return online && gen === link.generation && load === _messageLoads[sessionID]
+                && owner?.key === tab.key && (load.action || tab.key === _activeKey)
+                && (!earlier || (owner.earlier === earlier && owner.walk === tab.walk))
+                && !waiting();
+        };
+        load.open = true;
+        _messageLoadsChanged();
+        if (!load.action && !earlier)
+            load.before = tab.messages;
+        if (newest && !raw && _recovery?.key === tab.key)
+            _recovery.settle = false;
+        const publish = (page, gap = false) => {
+            if (!current())
+                return;
+            const attempt = !earlier && !raw && _recovery?.key === tab.key && !_recovery.failed ? _recovery : null;
+            if (attempt && !attempt.inboxReady) {
+                attempt.publish = () => publish(page, gap);
+                return;
+            }
+            if (attempt) {
+                delete attempt.publish;
+                if (attempt.inboxFailed)
+                    page = null;
+                if (page && attempt.settle) {
+                    _loadMessages(sessionID);
+                    return;
+                }
+            }
+            if (page?.unfinished && !earlier && !raw && !attempt && idle && idle === _idle[sessionID]) {
+                const last = page.messages[page.messages.length - 1];
+                const final = before.find(row => row.completedStep && row.id === last.id && row.role === "assistant");
+                if (final && final.text.startsWith(last.text) && last.answer?.starter?.id
+                        && (final.turnUser || final.answer?.starter?.id) === last.answer.starter.id)
+                    last.text = final.text;
+            }
+            actions.historyChanged(sessionID, true);
+            if (!current())
+                return;
+            const i = _indexOf(sessionID);
+            const currentTab = sessions[i];
+            const fallback = earlier && gap && !currentTab.messages.length && currentTab.walk?.fallback;
+            const s = actions.acceptPage(sessionID, fallback ? Object.assign({}, currentTab, { messages: fallback }) : currentTab, page, gap, !!earlier);
+            if (page?.cutRange && page.walk && !page.messages.length && !attempt && !_expectsTurn(s))
+                page.walk.fallback = s.confirmed?.rows?.length ? s.confirmed.rows : s.walk?.fallback;
+            delete _messageLoads[sessionID];
+            _messageLoadsChanged();
+            if ((earlier || !page) && _earlierDemand?.id === sessionID)
+                _earlierDemand = null;
+            if (!earlier) {
+                if (display)
+                    display.state = page ? "confirmed" : "invalidated";
+                if (_expectsTurn(s))
+                    _reload[sessionID] = page ? "settle" : "deferred";
+                else
+                    delete _reload[sessionID];
+            }
+            if (s.key !== _activeKey && (s.earlier !== "" || !page || page.messages.length > Api.HISTORY_PAGE_SIZE)) {
+                _put(i, P.forgetTranscript(P.invalidateTextGenerations(s)));
+            } else if (!page) {
+                const error = attempt?.incompatible ? "Incompatible OpenCode inbox response. Check the server version."
+                    : earlier ? "Could not load earlier messages" : "Could not load the conversation";
+                const failed = attempt && s.confirmed && !gap ? s
+                                       : earlier ? Object.assign({}, s, { loadingEarlier: false })
+                                       : P.loadFailed(P.invalidateTextGenerations(s), error, Date.now());
+                if (gap)
+                    actions.rejectPage(sessionID, failed, before);
+                _put(i, failed);
+                toast(error);
+            } else if (earlier) {
+                _put(i, P.prependPage(s, page, before, page.evidence ? page.tailStarter : null,
+                    actions.textParts(sessionID), receipts));
+            } else if (attempt) {
+                const recovered = P.recoverTranscript(s, page, attempt);
+                recovered.unseen = false;
+                recovered.recoveredGeneration = attempt.generation;
+                const part = attempt.started;
+                if (part && recovered.messages.some(row =>
+                        row.id === part.id && row.streaming && row.text === part.text))
+                    _livePart = part.id;
+                _put(i, recovered);
+                const group = _sending[sessionID];
+                if (group?.key === tab.key && group.uncertain) {
+                    for (const item of group.items)
+                        if (attempt.inbox.has(item.id) || page.messages.some(row => row.role === "user" && row.id === item.id))
+                            _promptResult(sessionID, group, item, "accepted", item.id, false);
+                }
+            } else {
+                if (load.preDelivery) {
+                    delete page.actionTurn;
+                    if (page.tailRun)
+                        page.tailRun.closed = true;
+                }
+                const confirmedIdle = !!idle && (display ? display === _displayRead?.history : idle === _idle[sessionID]);
+                let placed = !!load.repair?.placed;
+                if (load.beforeCut && !confirmedIdle && !placed) {
+                    const prior = new Set(before);
+                    placed = s.messages.some(m => m.role === "assistant" && !prior.has(m));
+                }
+                _put(i, P.refreshHistory(s, page, confirmedIdle && idle.inferredEnd ? dispatched : before, confirmedIdle, {
+                    live: load.live, replacement: !!load.beforeCut, parts: actions.textParts(sessionID), placed, receipts,
+                    terminalRow: display && s.terminalRow, deliveries: idle?.deliveries
+                }));
+                _resumeEarlier();
+            }
+            if (page?.evidence?.ambiguous)
+                toast("Load earlier messages to verify the conversation after the edit.");
+            if (attempt) {
+                _releaseRecovery(attempt, !!page);
+                if (page)
+                    _resumeEarlier();
+            }
+        };
+        if (raw) {
+            actions.history(sessionID, current, all => {
+                if (!current())
+                    return;
+                if (load.proof) {
+                    _cancelMessages(sessionID);
+                    delete _reload[sessionID];
+                    load.proof(all);
+                } else {
+                    publish(actions.afterCut(sessionID, all, load.repair));
+                }
+                if (!_syncing && _recovery?.key === tab.key && !recoveryFailed && !_messageLoads[sessionID])
+                    _loadMessages(sessionID);
+            }, load);
+            return;
+        }
+        if (earlier)
+            _patch(sessionID, { loadingEarlier: true });
+        if (!current())
+            return;
+        const walk = earlier ? tab.walk : null;
+        load.cursor = earlier;
+        load.cancel = Api.read(link, Api.historyPagePath(sessionID, earlier), (ok, data, status, cursors) => {
+            if (!current())
+                return;
+            if (!ok || !Array.isArray(data))
+                return publish(null);
+            const page = actions.displayPage(sessionID, data, cursors, walk, load.repair);
+            const repeated = page?.earlier && (page.earlier === earlier || walk?.cursors?.includes(page.earlier));
+            if (!page || (repeated && page.cutRange))
+                return publish(null, true);
+            if (repeated) {
+                page.earlier = "";
+                page.evidence = null;
+            }
+            publish(page);
+        });
+    }
+
+    function _validWindow(w: var): bool {
+        const tokens = n => Number.isSafeInteger(n) && n >= 0;
+        return P.isObject(w) && tokens(w.measured) && (w.limit === undefined || tokens(w.limit))
+            && (w.compactionTrigger === undefined || tokens(w.compactionTrigger));
+    }
+
+    function _loadUsage(sessionID: string, idleRepair = null, afterEvent = false): void {
+        const tab = _tab(sessionID);
+        if (!online || !tab)
+            return;
+        const reads = _usageReads[sessionID] || (_usageReads[sessionID] = { issued: 0, accepted: 0 });
+        const order = ++reads.issued;
+        const display = tab.key === _activeKey && !_expectsTurn(tab) ? _beginDisplayRead(tab, "usage", idleRepair, afterEvent) : null;
+        Api.read(link, Api.usage(sessionID), (ok, data) => {
+            if (reads !== _usageReads[sessionID] || order <= reads.accepted
+                    || (idleRepair && _idle[sessionID] !== idleRepair) || !_owns(sessionID, tab.key))
+                return;
+            const w = ok && data?.window;
+            const valid = _validWindow(w);
+            if (display)
+                display.state = valid ? "confirmed" : "invalidated";
+            if (!valid)
+                return;
+            reads.accepted = order;
+            _patch(sessionID, { usage: { measured: w.measured, limit: w.limit ?? 0, trigger: w.compactionTrigger ?? 0 } });
+        });
+    }
+
+    function refreshLists(): void {
+        if (!online)
+            return;
+        const load = _modelLoad = { failed: false };
+        const paths = { models: Api.models, providers: Api.providers, fallback: Api.defaultModel };
+        Api.readGroup(link, paths, result => {
+            if (_modelLoad !== load)
+                return;
+            if (!Array.isArray(result.models)) {
+                load.failed = true;
+                return;
+            }
+            _modelLoad = null;
+            _apiModels = result.models;
+            _serverDefault = result.fallback || null;
+            models = P.groupModels(result.models, result.providers);
+            let changed = false;
+            const list = sessions.map(s => {
+                const model = s.status === "draft" ? _resolveModel(s.model) : s.model;
+                if (model === s.model)
+                    return s;
+                changed = true;
+                return Object.assign({}, s, { model: model });
+            });
+            if (changed) {
+                sessions = list;
+                _listChanged();
+            }
+        });
+        Api.read(link, Api.projects, (ok, data) => {
+            if (ok)
+                recentDirs = P.recentDirs(data, 8);
+        });
+    }
+
+    function clearDirectoryHistory(): int {
+        const gen = ++_historyGen;
+        const cancel = _historyCancel;
+        _historyDirectory = "";
+        _historyCancel = null;
+        _historyRaw = [];
+        history = [];
+        if (cancel)
+            cancel();
+        return gen;
+    }
+
+    function loadHistory(directory: string): void {
+        const gen = clearDirectoryHistory();
+        const dir = P.normalizeDir(directory, home);
+        const current = () => gen === _historyGen;
+        if (!online || !dir.ok || !current())
+            return;
+        _historyDirectory = dir.path;
+        const path = Api.directory(dir.path);
+        let finished = false;
+        const cancel = Api.read(link, path, (ok, data) => {
+            finished = true;
+            if (!current())
+                return;
+            _historyCancel = null;
+            if (!ok || !Array.isArray(data))
+                return;
+            _historyRaw = data.filter(s => s?.id && (!s.location?.directory || s.location.directory === dir.path))
+                .map(s => ({ sessionID: s.id, title: s.title || "", updated: s.time?.updated || 0 }));
+            _listChanged();
+        }, current);
+        if (finished)
+            return;
+        if (current())
+            _historyCancel = cancel;
+        else if (cancel)
+            cancel();
+    }
+
+    function _activityObserver(id: string): var {
+        const { key, moveStamp } = _tab(id) || {};
+        const mark = _touched[id];
+        const turn = _observations[id]?.turn;
+        const overlap = P.readsPending(turn, link.generation) && (!turn.retiring || turn.metadataRead === link.generation);
+        const matching = overlap && !turn.retiring;
+        if (overlap)
+            turn.metadataRead = link.generation;
+        return data => {
+            const tab = _tab(id);
+            if (!online || !tab || (key && tab.key !== key))
+                return;
+            const valid = P.validActivity(data, id);
+            if (valid && tab.moveStamp === moveStamp)
+                _updateDirectory(id, _directoryOf(data), false);
+            if (mark !== _touched[id])
+                return;
+            if (valid)
+                _recordActivity(id, data, "metadata", matching && turn.retiring);
+            if (overlap && _observations[id]?.turn === turn) {
+                delete turn.metadataRead;
+                _settleTurn(id);
+            }
+        };
+    }
+
+    function _evidence(id: string): var {
+        return _observations[id] || (_observations[id] = { busyAt: 0, idleAt: 0, claimed: 0 });
+    }
+
+    function _recordActivity(id: string, data: var, source = "metadata", matchOnly = false): void {
+        const info = { time: data.time, outcome: data.outcome, waiting: _promptTurns[id]?.waiting };
+        P.recordActivity(_evidence(id), info, source, matchOnly);
+    }
+
+    function _retireResult(id: string): void {
+        const owner = _observations[id];
+        if (!owner)
+            return;
+        owner.result = null;
+        if (owner.turn) {
+            owner.turn.deferred = null;
+            delete owner.turn.metadataRead;
+        }
+    }
+
+    function _consumePrevious(tab: var): var {
+        const owner = _observations[tab.sessionID];
+        return P.transitionEvidence(tab, owner, "dispatch", owner?.result).session;
+    }
+
+    function _clearIdle(id: string, cause: string): void {
+        const idle = _idle[id];
+        delete _idle[id];
+        const display = _displayRead;
+        if (id !== activeSession?.sessionID || (display && display.key !== _activeKey))
+            return;
+        const history = display?.history, usage = display?.usage;
+        if (cause === "manual") {
+            if (usage?.repair && usage.state === "pending") {
+                usage.state = "invalidated";
+                usage.claimed = true;
+            }
+            return;
+        }
+        const confirmed = !history || (history.idle && !history.repair && history.state === "confirmed");
+        if (cause === "stream") {
+            if (display?.local)
+                return;
+            const origin = history?.idle ?? idle;
+            if (confirmed && !origin?.inferredEnd) {
+                _displayRead = { key: _activeKey, local: true };
+                return;
+            }
+        }
+        _displayRead = null;
+        const missed = !activeSession.executing && (cause === "running" || (cause === "end" && !_syncing));
+        if ((!history && !missed) || (cause === "end" && display?.local))
+            return;
+        const cancel = !!history?.idle && _messageLoads[id]?.idleRepair === history.idle;
+        if (cancel) {
+            _cancelMessages(id, true);
+            if (_earlierDemand?.id === id)
+                Qt.callLater(root._resumeEarlier);
+        }
+        if (!_reload[id] && (cause !== "start" || cancel || (history?.repair && idle === history.idle))) {
+            const inferred = cause === "running" && missed && confirmed && !cancel && !activeSession.refreshFailed && !_messageLoads[id];
+            _reload[id] = inferred ? "inferred" : "settle";
+        }
+    }
+
+    function _trackDelivery(id: string, ev: var, s: var, next: var): void {
+        const reload = _reload[id];
+        if (ev.type === "session.execution.started" && (reload === "inferred" || reload === "delivered"))
+            _reload[id] = "started";
+        else if (ev.type === "session.execution.succeeded" && reload === "delivered")
+            delete _reload[id];
+        else if ((reload === "started" || reload === "delivered") && ev.type.startsWith("session.text.")) {
+            const finalID = ev.type === "session.text.ended" && P.textPartID(ev.data);
+            const complete = finalID && (typeof ev.data.text === "string" ? ev.data.text.length > 0
+                : s.textCursor?.state === "live" && s.textCursor.id === finalID
+                    && next.messages.some(m => m.role === "assistant" && !m.archiveKey && m.id === finalID && m.text));
+            _reload[id] = complete ? "delivered" : "started";
+        }
+    }
+
+    function _reconcile(active: var, marks: var, recheck = null, stamp = null): void {
+        const opening = !!_syncActivity;
+        if (!online || (_syncing && (!opening || recheck)))
+            return;
+        const requestStamp = stamp || pending.statusStamp();
+        if (recheck) {
+            _publishStatus(active, marks, false, {}, _sending, {}, recheck, requestStamp);
+            return;
+        }
+        const activity = {};
+        for (const id in _observations) {
+            const result = _observations[id].result;
+            if (result && !P.readsPending(_observations[id].turn, link.generation))
+                activity[id] = result;
+        }
+        _syncing = false;
+        const waiting = {}, uncertain = {};
+        for (const id in _promptTurns) {
+            const turn = _promptTurns[id];
+            if (!_owns(id, turn.key))
+                continue;
+            if (turn.waiting) {
+                waiting[id] = true;
+                _sending[id].reconcile = true;
+            } else if (turn.started && turn.uncertain && !turn.accepted) {
+                uncertain[id] = turn;
+            } else {
+                const check = turn.check;
+                if (check && check.mark === _touched[id]) {
+                    const current = check.generation === link.generation ? check.validated : _syncActivity?.[id];
+                    const info = activity[id];
+                    if (!current || (!active[id] && (!info?.outcome || (info.waiting && info.outcome === "succeeded")))) {
+                        check.refresh = true;
+                        uncertain[id] = turn;
+                        delete activity[id];
+                        continue;
+                    }
+                }
+                if (turn.mark !== _touched[id])
+                    continue;
+                if (turn.rejected)
+                    activity[id] = Object.assign({}, activity[id], { rejected: true });
+                else if (turn.accepted && turn.withheldAt && activity[id])
+                    activity[id] = Object.assign({}, activity[id], { resume: turn.withheldAt });
+            }
+        }
+        _syncActivity = null;
+        _publishStatus(active, marks, opening, activity, waiting, uncertain, null, requestStamp);
+    }
+
+    function _publishStatus(active: var, marks: var, opening: bool, activity: var, waiting: var, uncertain: var, recheck: var, stamp: var): void {
+        const observations = recheck ? null : _observations;
+        const r = P.reconcile(sessions, active, {
+            activity: activity,
+            observations,
+            recheck,
+            stamp,
+            accepted: _statusAccepted,
+            touched: _touched,
+            marks: marks,
+            starting: _starting,
+            sending: waiting,
+            uncertain: uncertain,
+            generation: link.generation,
+            now: Date.now(),
+            shownIndex: panelVisible ? activeIndex : -1
+        });
+        r.running.concat(r.idle).forEach(id => _statusAccepted[id] = stamp.order);
+        const id = activeSession?.sessionID;
+        const hadPromptCheck = !!_promptTurns[id]?.check;
+        const display = _displayRead;
+        const deferred = !recheck && _reload[id] === "deferred" && !_waitingForPrompt(id) && !_messageLoads[id]?.open;
+        const reads = !opening && !deferred && r.idle.includes(id) ? _claimIdleReads(id) : null;
+        r.running.forEach(id => {
+            delete _starting[id];
+            _clearIdle(id, "running");
+            delete _doneUnseen[id];
+            const turn = _promptTurns[id];
+            if (turn?.uncertain || (turn?.check && !activity[id])) {
+                turn.withheldAt = null;
+                turn.rejected = false;
+                if (activity[id])
+                    turn.check = null;
+            } else
+                delete _promptTurns[id];
+        });
+        const newIdle = new Set(r.idle.filter(id => !_idle[id]));
+        if (newIdle.size) {
+            for (const prior of sessions) {
+                const owner = prior.sessionID;
+                if (newIdle.has(owner))
+                    _idle[owner] = { inferredEnd: _expectsTurn(prior) };
+            }
+        }
+        r.idle.forEach(id => {
+            actions.finishParts(id);
+            const turn = _promptTurns[id];
+            if (turn) {
+                if (r.withheld.includes(id) && turn.mark === _touched[id])
+                    turn.withheldAt = activity[id].time.idle;
+                else if (r.superseded.includes(id))
+                    turn.withheldAt = null;
+                if (turn.withheldAt && turn.check)
+                    turn.check.refresh = true;
+                else if (activity[id])
+                    turn.check = null;
+                if (turn.uncertain || turn.withheldAt || turn.check)
+                    return;
+                delete _promptTurns[id];
+                if (!turn.accepted || turn.rejected)
+                    return;
+            }
+            const owner = observations?.[id];
+            if (P.confirmedIdle(owner?.result) && P.readsPending(owner.turn, link.generation))
+                owner.turn.deferred = { key: stamp.keys[id], order: stamp.order, mark: marks[id], generation: link.generation,
+                    idle: owner.result.time.idle, outcome: owner.result.outcome };
+        });
+        const settlement = reads ? _idle[id] : null;
+        r.superseded.forEach(id => delete _doneUnseen[id]);
+        r.doneUnseen.forEach(id => _doneUnseen[id] = true);
+        if (r.sessions !== sessions)
+            sessions = r.sessions;
+        if (hadPromptCheck && !_promptTurns[id]?.check)
+            _promptTurnsChanged();
+        _trim();
+        _shown();
+        if (opening || deferred)
+            _loadActive();
+        else if (settlement && _idle[id] === settlement && activeSession?.sessionID === id && display === _displayRead)
+            _loadActive(settlement, reads);
+        else
+            _resumeEarlier();
+        if (sessions.some(s => s.provisional && _canRecheck(s) && (opening || !P.isBusy(s.status))
+                && (_touched[s.sessionID] || 0) !== (marks[s.sessionID] || 0)))
+            Qt.callLater(root._checkProvisional);
+    }
+
+    Timer {
+        id: provisionalWait
+        interval: 3000
+        property var read: null
+
+        function cancel(): void {
+            stop();
+            const job = read;
+            read = null;
+            if (job?.cancel)
+                job.cancel();
+        }
+
+        onTriggered: {
+            cancel();
+            if (root._needsProvisionalCheck())
+                pending.refresh(true);
+        }
+    }
+
+    function _canRecheck(s: var): bool {
+        const turn = _promptTurns[s.sessionID];
+        return !_sending[s.sessionID] && !(turn?.check && turn.key === s.key);
+    }
+
+    function _needsProvisionalCheck(): bool {
+        return online && !_syncing && sessions.some(s => s.provisional && _canRecheck(s));
+    }
+
+    function _checkProvisional(): void {
+        if (provisionalWait.read || !_needsProvisionalCheck())
+            return;
+        const keys = {};
+        for (const s of sessions)
+            if ((s.provisional || s.executing) && _canRecheck(s))
+                keys[s.sessionID] = { key: s.key, executing: s.executing, accepted: _statusAccepted[s.sessionID] || 0 };
+        const marks = Object.assign({}, _touched);
+        const stamp = pending.statusStamp();
+        const job = provisionalWait.read = {};
+        provisionalWait.start();
+        job.cancel = Api.read(link, Api.active, (ok, active) => {
+            if (job !== provisionalWait.read)
+                return;
+            provisionalWait.stop();
+            provisionalWait.read = null;
+            if (ok)
+                pending.activeObserved(active);
+            if (!online || _syncing)
+                return;
+            if (ok)
+                _reconcile(active, marks, keys, stamp);
+            else if (_needsProvisionalCheck())
+                pending.refresh(true);
+        });
+    }
+
+    function _settleTurn(id: string): void {
+        const owner = _observations[id], turn = owner.turn;
+        if (!turn?.outcome || P.readsPending(turn, link.generation))
+            return;
+        const index = _indexOf(id);
+        const tab = sessions[index];
+        const deferred = turn.deferred;
+        turn.deferred = null;
+        let next = P.transitionEvidence(tab, owner, "settled").session;
+        if (deferred && deferred.idle === P.confirmedIdle(owner.result) && deferred.outcome === owner.result.outcome
+                && deferred.key === tab.key && deferred.order === _statusAccepted[id]
+                && deferred.generation === link.generation && deferred.mark === _touched[id] && !_syncing && !_promptTurns[id]) {
+            const r = P.reconcile([next], {}, {
+                activity: { [id]: owner.result }, observations: _observations, generation: link.generation,
+                touched: _touched, marks: { [id]: deferred.mark }, starting: _starting,
+                now: Date.now(), shownIndex: panelVisible && index === activeIndex ? 0 : -1
+            });
+            if (r.superseded.length) delete _doneUnseen[id];
+            if (r.doneUnseen.length) _doneUnseen[id] = true;
+            next = r.sessions[0];
+        }
+        if (next !== tab)
+            _put(index, next);
+    }
+
+    function _observeTurn(tab: var, ended: bool): void {
+        const id = tab.sessionID;
+        const execution = _observations[id].turn;
+        if (ended)
+            execution.reportMark = _touched[id];
+        Api.read(link, Api.sessionPath(id), (ok, data) => {
+            const i = _indexOf(id);
+            if (i < 0 || sessions[i].key !== tab.key || _observations[id]?.turn !== execution)
+                return;
+            const matchOnly = execution.retiring || (execution.outcome && execution.reportMark !== _touched[id]);
+            if (ok && P.validActivity(data, id))
+                _recordActivity(id, data, ended ? "end" : "start", matchOnly);
+            if (ended)
+                delete execution.endRead;
+            else {
+                delete execution.startRead;
+                if (execution.start && !matchOnly)
+                    _put(i, P.observeActivity(sessions[i], { busy: execution.start }));
+            }
+            _settleTurn(id);
+        });
+    }
+
+    function _observeInboxDelivery(id: string, inboxID: var): void {
+        if (!P.isRawID(inboxID))
+            return;
+        actions.observeDelivery(id, inboxID);
+        const tab = activeSession;
+        if (tab?.sessionID !== id)
+            return;
+        if (!_displayDeliveries)
+            _displayDeliveries = new Set();
+        _displayDeliveries.add(inboxID);
+        const load = _messageLoads[id];
+        if (load?.open && !load.earlier && !load.action && !load.repair && _recovery?.id !== id) {
+            if (!tab.confirmed?.length || tab.messages.some(row => row.role === "user" && row.inbox && row.id === inboxID))
+                load.preDelivery = inboxID;
+            else {
+                _cancelMessages(id, true);
+                _reload[id] = "settle";
+            }
+        }
+        if (tab.actionTurn && tab.actionTurn.id !== inboxID) {
+            _patch(id, { actionTurn: null });
+            if (!P.isRawID(tab.actionTurn.id) && !_reload[id])
+                _reload[id] = "settle";
+        }
+    }
+
+    function _missingDeliveries(tab: var): var {
+        const ids = _displayDeliveries;
+        _displayDeliveries = null;
+        for (const row of tab.messages)
+            if (row.role === "user")
+                ids.delete(tab.acknowledged?.get(row.id) || row.id);
+        return ids.size ? ids : null;
+    }
+
+    function _onEvent(ev: var): void {
+        if (!online)
+            return;
+        if (ev.type === "server.connected") {
+            _syncing = true;
+            _beginRecovery(activeSession);
+            actions.invalidate();
+            _resetHistory(true);
+            actions.resume();
+            _sync();
+            return;
+        }
+        if (!P.EVENT_TYPES.includes(ev.type))
+            return;
+        const id = P.eventSessionID(ev);
+        if (!id)
+            return;
+        if (P.isServerID(ev.data.assistantMessageID) && /^session\.(text|tool|reasoning|step)\./.test(ev.type)
+                && actions.wasRemoved(id, ev.data.assistantMessageID))
+            return;
+        if (ev.type !== "session.created" || ev.data.parentID)
+            _invalidateCreations(createdID => createdID === id);
+        if (ev.type === "session.moved") {
+            _updateDirectory(id, _directoryOf(ev.data), true);
+            return;
+        }
+        if (ev.type === "session.inbox.delivered" || ev.type === "session.inbox.cancelled") {
+            const group = _sending[id];
+            const item = group?.items.find(p => p.id === ev.data.inboxID && ["pending","lost","uncertain"].includes(p.state));
+            if (item)
+                _promptResult(id, group, item, "accepted", item.id, false);
+        }
+        if (ev.type === "session.inbox.delivered")
+            _observeInboxDelivery(id, ev.data.inboxID);
+        if (ev.type === "session.created" && typeof ev.data.parentID === "string" && ev.data.parentID)
+            pending.noteParent(id, ev.data.parentID);
+        const relayed = P.isRelayed(ev.type);
+        const i = pending.ownerIndex(id);
+        if (i >= 0) {
+            _apply(i, id, ev, relayed);
+        } else if (relayed && !pending.isStranger(id)) {
+            pending.resolveOwner(id, j => _apply(j, id, ev, true));
+        }
+        if (ev.type === "session.deleted")
+            pending.forget(id);
+    }
+
+    function _apply(index: int, origin: string, ev: var, relayed: bool): void {
+        const s = sessions[index];
+        const id = s.sessionID;
+        const ended = P.isTurnEnd(ev.type);
+        const fallback = relayed ? pending.prepareRelay(s, origin, ev) : null;
+        if (ev.type === "permission.asked" && !P.validPermission(ev.data, origin)) {
+            pending.unverify(origin);
+            return;
+        }
+        if (id !== origin) {
+            if (!relayed) {
+                if (ended && ev.type !== "session.deleted"
+                        && (P.asksOf(s).some(r => r.sessionID === origin) || s.form?.sessionID === origin))
+                    pending.refresh(false);
+                return;
+            }
+            ev = P.readdress(ev, id);
+        } else if (ev.type === "session.deleted") {
+            if (s.key === _activeKey)
+                toast("Sorry, this session has been deleted.");
+            _removeByID(id, true);
+            return;
+        } else if (ev.type === "session.revert.committed" && actions.duplicateCommit(id, ev.data.to)) {
+            if (s.revert?.messageID === ev.data.to)
+                actions.recheckStage(id);
+            return;
+        }
+        const oldStage = ev.type === "session.revert.staged" && actions.confirmedRemoval(id, ev.data.revert?.messageID);
+        const now = Date.now();
+        const viewed = panelVisible && index === activeIndex;
+        const missing = viewed && ended && _displayDeliveries ? _missingDeliveries(s) : null;
+        const fullAction = _messageLoads[id]?.action && s.earlier === "";
+        const review = ev.type === "permission.asked" || ev.type === "permission.replied";
+        const markAfter = !viewed && (review || (fullAction && _messageLoads[id].beforeCut));
+        const text = ev.type.startsWith("session.text.");
+        const recovering = viewed && _recovery?.key === s.key;
+        const part = viewed && text ? P.textPartID(ev.data) : "";
+        if (viewed && text && (!part || (ev.type === "session.text.delta" && typeof ev.data.delta !== "string"))) {
+            _livePart = "";
+            if (recovering)
+                _recovery.started = null;
+            _reload[id] = "settle";
+            return;
+        }
+        if (part && !recovering && !s.pendingTurn && ev.type === "session.text.ended" && part !== _livePart
+                && s.messages.some(row => row.id === part && row.role === "assistant" && !row.archiveKey
+                    && !row.streaming && row.text === ev.data.text && (row.completedStep || row.answer?.persisted)))
+            return;
+        if (part && ev.type === "session.text.started") {
+            const pending = s.pendingTurn;
+            const delivered = pending?.prompt && !pending.observed && !pending.continuing
+                && (pending.delivered === pending.prompt || _sending[id]?.delivery?.parts.size === 0);
+            if (recovering ? _recovery.started?.id === part || _recovery.changes?.has(part) : !delivered && _livePart === part)
+                return;
+            if (!recovering && !delivered && s.messages.some(row => row.id === part && !row.archiveKey
+                    && (row.streaming || (s.executing && row.completedStep && !s.staleRows?.has(row)))))
+                return;
+        }
+        if (recovering && !recoveryFailed)
+            P.recordRecovery(_recovery, s.messages, ev, part, ended);
+        let snapshotOnly = recovering && !ended;
+        if (viewed && text && !recovering) {
+            if (ev.type === "session.text.delta" && _livePart !== part) {
+                if (s.textCursor?.id === part && s.textCursor.state === "closed")
+                    return;
+                if (_livePart.startsWith(ev.data.assistantMessageID + ":")
+                        && ev.data.ordinal < Number(_livePart.slice(ev.data.assistantMessageID.length + 1)))
+                    return;
+                _reload[id] = "settle";
+                snapshotOnly = true;
+            }
+            if (ev.type === "session.text.started")
+                _livePart = part;
+            else if (ev.type === "session.text.ended" && part === _livePart)
+                _livePart = "";
+        }
+        if (viewed && ended)
+            _livePart = "";
+        const snapshot = viewed && text ? _messageLoads[id]?.before : null;
+        const metadataOnly = snapshotOnly || (!viewed && !markAfter);
+        let inboxPart;
+        if ((ev.type === "session.inbox.cancelled" || ev.type === "session.inbox.delivered")
+                && P.isServerID(ev.data.inboxID) && _waitingForPrompt(id)) {
+            const group = _sending[id];
+            if (!group.inbox)
+                group.inbox = new Map();
+            if (ev.type === "session.inbox.cancelled")
+                group.inbox.set(ev.data.inboxID, null);
+            else if (!group.inbox.has(ev.data.inboxID)) {
+                group.delivery = { user: ev.data.inboxID, order: group.inbox.size, parts: new Set() };
+                group.inbox.set(ev.data.inboxID, group.delivery);
+            }
+        } else if (ended || ev.type === "session.reasoning.started" || ev.type === "session.text.started" || ev.type === "session.tool.input.started") {
+            const group = _sending[id];
+            if (group?.delivery && group.key === s.key) {
+                if (ended)
+                    delete group.delivery;
+                else if (group.waiting && P.isServerID(ev.data.assistantMessageID)) {
+                    P.observeInboxPart(group.delivery, ev);
+                    if (ev.type === "session.text.started")
+                        inboxPart = group.delivery;
+                }
+            }
+        }
+        let next = oldStage && s.revert ? s : P.reduceEvent(s, ev, now, metadataOnly, snapshot, text ? actions.textParts(id) : null, inboxPart);
+        if (next === null) {
+            const gap = P.rejectedText(s, metadataOnly);
+            if (gap !== s)
+                _put(index, gap);
+            return;
+        }
+        if (text && !metadataOnly && next === s)
+            return;
+        if (P.isServerID(ev.data.assistantMessageID) && /^session\.(text|tool|reasoning|step)\./.test(ev.type))
+            actions.observePart(id, ev.data.assistantMessageID);
+        if (fallback && !next.form)
+            next = Object.assign({}, next, { form: fallback });
+        if (review)
+            next = pending.prepareReview(next, origin, ev.type === "permission.asked" ? [ev.data.id] : []);
+        if (markAfter) {
+            P.retireTextGenerations(next);
+            next = P.markUnseen(s, next, false);
+        }
+        const started = ev.type === "session.execution.started";
+        const owner = _observations[id];
+        const tracked = viewed || s.lastViewed || s.provisional || (ended && !owner?.turn);
+        const observe = tracked || acting[id] || _sending[id] || _promptTurns[id] || owner?.result || owner?.turn?.reportMark;
+        if (ended || next.status !== s.status || started || ev.type === "session.step.failed"
+                || ev.type.startsWith("session.compaction.")
+                || ev.type.startsWith("session.text.") || ev.type.startsWith("session.tool.") || ev.type === "session.reasoning.started") {
+            next = P.turnEvent(next, _evidence(id), started, ended ? ev.type.split(".").pop() : "", observe ? link.generation : null);
+            _touch(id);
+            delete _starting[id];
+            if (viewed && _reload[id])
+                _trackDelivery(id, ev, s, next);
+            if (ended) {
+                actions.finishParts(id);
+                delete _promptTurns[id];
+                if (viewed) {
+                    _clearIdle(id, "end");
+                    if (!_messageLoads[id]?.action && ev.type !== "session.execution.succeeded")
+                        P.retainTerminal(next, s, missing, ev);
+                }
+                _idle[id] = missing && next.terminalRow ? { deliveries: missing } : {};
+            } else {
+                if (_idle[id] || (viewed && (_displayRead || (text && next.provisional)))) {
+                    if (!next.executing && !next.provisional)
+                        _clearIdle(id, "manual");
+                    else if (started)
+                        _clearIdle(id, "start");
+                    else if (viewed && next.provisional && text) {
+                        const finalID = ev.type === "session.text.ended" && P.textPartID(ev.data);
+                        const local = !finalID || (typeof ev.data.text === "string" ? ev.data.text.length > 0
+                            : _displayRead?.local && next.messages.some(m => m.role === "assistant" && m.id === finalID && m.text));
+                        _clearIdle(id, local ? "stream" : "provisional");
+                    } else
+                        _clearIdle(id, "provisional");
+                }
+                if (_promptTurns[id]) {
+                    _promptTurns[id].check = null;
+                    _promptTurns[id].withheldAt = null;
+                }
+            }
+        }
+        if (ended || P.isBusy(next.status) || next.status === "error")
+            delete _doneUnseen[id];
+        if (ev.type === "session.execution.succeeded" && (index !== activeIndex || next.permission || next.form)) {
+            _doneUnseen[id] = true;
+            next.doneAt = 0;
+        }
+        if (recovering && ended)
+            next.messages = s.messages;
+        if (ev.type === "session.revert.committed" && (viewed || fullAction))
+            _put(index, P.invalidateTextGenerations(next));
+        else if (next !== s)
+            _put(index, next);
+        const load = _messageLoads[id];
+        const guarded = load?.proof || load?.live || (load?.repair && !load.beforeCut);
+        if ((acting[id] || guarded) && /^session\.(execution|reasoning|text|tool|step|compaction)\./.test(ev.type)) {
+            const cut = actions.historyChanged(id, false);
+            if (guarded && _messageLoads[id] === load) {
+                _messageLoads[id] = { action: load.action, repair: load.repair || cut, live: true };
+                if (load.open)
+                    _messageLoadsChanged();
+                if (load.cancel)
+                    load.cancel();
+            }
+        }
+        if (ev.type === "permission.asked")
+            pending.reportFailures(s.key, origin);
+        if (ended || (P.isBusy(s.status) && !P.isBusy(next.status)))
+            _trim();
+        if (next.provisional && !P.isBusy(next.status) && (!s.provisional || s.status !== next.status))
+            Qt.callLater(root._checkProvisional);
+        if ((ended || started) && observe)
+            _observeTurn(s, ended);
+        if (relayed)
+            _shown();
+        if (tracked && (ev.type === "session.execution.succeeded" || ev.type === "session.compaction.ended"))
+            _loadUsage(id, null, true);
+        if (ev.type.startsWith("session.revert.")) {
+            const gen = link.generation;
+            const change = actions.revertEvent(id, ev);
+            if (change && online && link.generation === gen && _owns(id, s.key))
+                _repairCommit(id, ev.data.to, change, load);
+        }
+        if (ended && (next.permission || next.form))
+            pending.refresh(false);
+        const current = _messageLoads[id];
+        if (((viewed && !recovering || current?.action) && ended)
+                || (current?.live && /^session\.compaction\.(ended|failed)$/.test(ev.type)))
+            _loadMessages(id);
+    }
+
+    function _repairCommit(id: string, boundary: string, change: var, load: var): void {
+        const action = change.action || !!load?.action;
+        const key = _tab(id)?.key, gen = link.generation;
+        _cancelMessages(id, true);
+        const s = _tab(id);
+        if (!online || link.generation !== gen || !s || s.key !== key || _messageLoads[id])
+            return;
+        const viewed = s.key === _activeKey;
+        const cut = P.isRawID(boundary) ? actions.applyCut(id, boundary, s, change.cut || load?.repair) : null;
+        if (!viewed && (!action || s.earlier !== "")) {
+            const pending = !s.rewound && s.earlier === "" && _waitingForPrompt(id) && cut?.messages.length === s.messages.length;
+            _patch(id, { rewound: pending ? boundary : true, earlier: undefined, confirmed: [], cutRange: null, walk: null });
+            if (!action)
+                return;
+        } else {
+            const messages = cut ? cut.messages : [];
+            const confirmed = P.truncateRange(s.confirmed, messages, boundary);
+            _patch(id, { messages, confirmed, earlier: s.earlier === "" ? "" : undefined, cutRange: null, walk: null });
+        }
+        if (!online || link.generation !== gen || !_owns(id, key) || _messageLoads[id])
+            return;
+        if (cut)
+            _messageLoads[id] = { action, repair: cut.repair, beforeCut: s.messages };
+        _loadMessages(id, action);
+    }
+
+    function setDetached(on: bool): void {
+        detached = on;
+        _persist();
+    }
+
+    function newSession(directory: string): void {
+        if (!panelVisible)
+            return;
+        const dir = P.normalizeDir(directory || _defaultDir(), home);
+        if (!dir.ok) {
+            toast(dir.error);
+            return;
+        }
+        if (!_apiModels.length)
+            refreshLists();
+        sessions = sessions.concat([_draft(dir.path, "")]);
+        activate(sessions.length - 1);
+    }
+
+    function openSession(sessionID: string): void {
+        if (!online)
+            return;
+        const listed = _indexOf(sessionID);
+        if (listed >= 0) {
+            activate(listed);
+            return;
+        }
+        const opening = _openingSessions[sessionID] = {};
+        Api.read(link, Api.sessionPath(sessionID), (ok, data) => {
+            if (_openingSessions[sessionID] !== opening)
+                return;
+            delete _openingSessions[sessionID];
+            if (!ok || !sessionID || data?.id !== sessionID) {
+                toast("Could not open the session");
+                return;
+            }
+            if (opening.directory)
+                data = Object.assign({}, data, { location: { directory: opening.directory } });
+            _addSession(data, false);
+        });
+    }
+
+    function _addSession(data: var, background: bool): void {
+        const added = _indexOf(data.id) < 0;
+        if (added) {
+            _invalidateCreations(id => id === data.id);
+            pending.resetStrangers();
+            actions.check(data.id, null);
+            sessions = sessions.concat([_live(data.id, data)]);
+            if (!_syncing)
+                pending.refresh(true);
+        }
+        if (background)
+            _listChanged();
+        else if (added) {
+            _activeKey = _tab(data.id).key;
+            _activated(true, true);
+        } else
+            activate(_indexOf(data.id));
+    }
+
+    function activate(index: int): void {
+        if (!panelVisible || index < 0 || index >= sessions.length)
+            return;
+        const current = activeSession;
+        if (index !== activeIndex)
+            _livePart = "";
+        if (current) {
+            const paused = P.pauseTranscript(current, online);
+            if (paused !== current)
+                _put(activeIndex, paused);
+        }
+        const tab = sessions[index];
+        if (online && tab.sessionID && !_metadata[tab.sessionID])
+            _checkSession(tab.sessionID);
+        _activeKey = tab.key;
+        _activated(true, true, current?.key !== tab.key);
+    }
+
+    function deleteSession(index: int): void {
+        const s = sessions[index];
+        if (!panelVisible || !s || (s.sessionID && !online) || _deleting[s.key])
+            return;
+        const id = s.sessionID;
+        const key = s.key;
+        const label = P.sessionLabel(s);
+        if (!id) {
+            _removeAt(index, true);
+            toast("Closed “" + label + "”");
+            return;
+        }
+        _deleting[key] = true;
+        _deletingChanged();
+        Api.remove(root, id, (ok, data, status) => {
+            delete _deleting[key];
+            _deletingChanged();
+            if (!_owns(id, key))
+                return;
+            if (ok || status === 404 || status === 400) {
+                _removeByID(id, true);
+                toast("Closed and deleted “" + label + "”");
+            } else {
+                toast("Could not close the session");
+            }
+        });
+    }
+
+    function send(text: string): bool {
+        return _submit(text, false);
+    }
+
+    function _submit(text: string, deferred: bool): bool {
+        if (!online)
+            return false;
+        const body = text.trim();
+        const s = activeSession;
+        const refusal = !body ? "Enter a message" : !s ? "No session to send to" : !s.sessionID && s.status !== "draft" ? "The session is still being created"
+            : actions.sendRefusal(s, true, _recovery?.key === s.key && !!_metadata[s.sessionID] && !_promptTurns[s.sessionID]?.check);
+        if (refusal) {
+            toast(refusal);
+            return false;
+        }
+        if (_recovery?.key === s.key || (!deferred && _deferred.length)) {
+            if (recoveryFailed) {
+                toast("Retry loading the conversation before sending.");
+                return false;
+            }
+            _deferred = _deferred.concat({ key: s.key, id: s.sessionID, text: body });
+            return true;
+        }
+        if (!s.sessionID && !s.model && Preferences.opencodeDefaultModel && _modelLoad) {
+            toast(_modelLoad.failed ? "Could not check the default model. Reopen the panel or choose a model."
+                : "Waiting for the default model. Send again when it loads.");
+            return false;
+        }
+        const key = s.key;
+        const queued = _queue(activeIndex, body);
+        const local = queued.local, started = queued.started;
+        if (s.sessionID) {
+            _touch(s.sessionID);
+            _prompt(key, body, local, started);
+            return true;
+        }
+        const creation = _creating[key] = {
+            key, body, local, started, directory: s.directory, deadline: Date.now() + 30000
+        };
+        createWatch.start();
+        Api.create(root, P.NEW_SESSION_AGENT, s.directory, P.parseModelRef(s.model), (ok, data) => {
+            if (_creating[key] !== creation)
+                return;
+            creation.created = ok ? data : null;
+            if (!P.validCreation(creation.created, creation.directory)) {
+                _finishCreation(creation, null);
+                return;
+            }
+            _verifyCreation(creation);
+        });
+        return true;
+    }
+
+    function _invalidateCreations(conflicts: var): void {
+        for (const key in _creating) {
+            const creation = _creating[key];
+            if (creation.created && conflicts(creation.created.id))
+                _finishCreation(creation, null);
+        }
+    }
+
+    function _retireCreation(key: int): void {
+        const creation = _creating[key];
+        if (!creation)
+            return;
+        delete _creating[key];
+        if (creation.cancel)
+            creation.cancel();
+        if (!Object.keys(_creating).length)
+            createWatch.stop();
+    }
+
+    function _creationIndex(creation: var): int {
+        const i = P.indexOfKey(sessions, creation.key);
+        const tab = sessions[i];
+        return tab && !tab.sessionID && tab.messages.some(m => m.id === creation.local) ? i : -1;
+    }
+
+    function _finishCreation(creation: var, info: var): void {
+        const { key, started, body, local } = creation;
+        if (_creating[key] !== creation)
+            return;
+        _retireCreation(key);
+        const i = _creationIndex(creation);
+        if (i < 0)
+            return;
+        const expired = Date.now() >= creation.deadline;
+        if (!info || expired || info.id !== creation.created?.id || _indexOf(info.id) >= 0 || info.revert) {
+            _sendFailed(key, started, creation.created ? "Could not verify the new session. Check History before sending again."
+                : expired ? "Could not create the session: the server did not answer" : "Could not create the session", local);
+            return;
+        }
+        pending.resetStrangers();
+        _touch(info.id);
+        const next = Object.assign({}, sessions[i], { sessionID: info.id }, _infoFields(info, sessions[i]));
+        delete next.draftFailures;
+        _put(i, P.observeActivity(next, info.time));
+        _listChanged();
+        _prompt(key, body, local, started);
+    }
+
+    function _canVerifyCreation(creation: var): bool {
+        return _creationIndex(creation) >= 0 && (!creation.created || _indexOf(creation.created.id) < 0)
+            && Date.now() < creation.deadline;
+    }
+
+    function _verifyCreation(creation: var): void {
+        const { key, created, directory } = creation;
+        if (!online || _creating[key] !== creation)
+            return;
+        if (!_canVerifyCreation(creation)) {
+            _finishCreation(creation, null);
+            return;
+        }
+        if (!created || creation.generation === link.generation)
+            return;
+        const generation = creation.generation = link.generation;
+        const current = () => online && generation === link.generation && _creating[key] === creation;
+        const canSend = () => current() && _canVerifyCreation(creation);
+        const paths = { messages: Api.latest(created.id), active: Api.active, info: Api.sessionPath(created.id) };
+        const accept = (name, data) => {
+            if (!current())
+                return false;
+            if (name === "active")
+                _invalidateCreations(id => id in data);
+            if (name === "messages")
+                return Array.isArray(data) && !data.length && canSend();
+            return canSend() && (name !== "info" || P.unchangedCreation(created, data, directory));
+        };
+        creation.cancel = Api.readGroup(link, paths, result => {
+            if (!current())
+                return;
+            const fresh = result && P.freshCreation(created, result.info, directory, result.active, result.messages);
+            _finishCreation(creation, fresh ? result.info : null);
+        }, canSend, accept);
+    }
+
+    function _queue(index: int, body: string): var {
+        const viewed = panelVisible && index === activeIndex;
+        const s = viewed ? P.invalidateTextGenerations(sessions[index]) : sessions[index];
+        const local = "local:" + (++_promptSeq);
+        const started = !P.isBusy(s.status);
+        const base = started ? _consumePrevious(s) : s;
+        const next = P.beginPrompt(base, local, viewed, started ? body : undefined);
+        const row = { id: local, role: "user", text: body, streaming: false, inbox: true };
+        _put(index, Object.assign(next, {
+            status: started ? "thinking" : s.status,
+            doneAt: started ? 0 : s.doneAt,
+            messages: viewed ? next.messages.concat(row) : s.messages
+        }));
+        return { local: local, started: started };
+    }
+
+    function _actionResult(sessionID: string, text: string, context: var, resend: bool, refresh: bool): void {
+        const i = _indexOf(sessionID);
+        if (i < 0 || !context || context.key !== sessions[i].key || context.used)
+            return;
+        context.used = true;
+        const owner = context.owner;
+        if (!resend || !online || context.generation !== link.generation || _recovery?.id === sessionID) {
+            _offerEdit(sessionID, text, owner, refresh);
+            return;
+        }
+        const refusal = actions.sendRefusal(sessions[i]);
+        if (refusal) {
+            _offerEdit(sessionID, text, owner, refresh);
+            toast(refusal);
+            return;
+        }
+        const queued = _queue(i, text);
+        _touch(sessionID);
+        _prompt(sessions[i].key, text, queued.local, queued.started, owner);
+    }
+
+    function _waitingForPrompt(id: string): bool {
+        const group = _sending[id];
+        return !!group && group.waiting && _owns(id, group.key);
+    }
+
+    function _checkPrompts(): void {
+        if (!online)
+            return;
+        const now = Date.now();
+        let watching = false;
+        Object.keys(_sending).forEach(id => {
+            const group = _sending[id];
+            if (!_waitingForPrompt(id))
+                return;
+            group.items.forEach(item => {
+                if (item.state !== "pending")
+                    return;
+                if (item.deadline > now)
+                    watching = true;
+                else
+                    _promptResult(id, group, item, "uncertain", null, false);
+            });
+        });
+        if (watching)
+            promptWatch.start();
+        else
+            promptWatch.stop();
+    }
+
+    function _prompt(key: int, text: string, local: string, started: bool, owner = null): void {
+        const tab = sessions[P.indexOfKey(sessions, key)];
+        const id = tab.sessionID;
+        delete _idle[id];
+        if (key === _activeKey)
+            _displayRead = null;
+        delete _doneUnseen[id];
+        if (started && panelVisible) {
+            _starting[id] = Date.now();
+            startingWatch.restart();
+        }
+        if (_messageLoads[id]?.open)
+            _reload[id] = "deferred";
+        _cancelMessages(id);
+        const group = _sending[id] || { key, generation: link.generation, items: [] };
+        if (started || !_sending[id] || !_promptTurns[id])
+            _promptTurns[id] = { key, started, initialIdle: tab.idleAt || 0 };
+        const turn = _promptTurns[id];
+        turn.mark = _touched[id];
+        turn.waiting = true;
+        const item = { text, owner, local, turn, deadline: Date.now() + 30000, state: "pending" };
+        group.items.push(item);
+        group.waiting = true;
+        _sending[id] = group;
+        promptWatch.start();
+        item.id = "msg_qs" + Date.now().toString(36) + Math.random().toString(36).slice(2) + local.slice(6);
+        Api.prompt(root, id, item.id, text, (ok, data, status, gen, dispatched, delayed) => {
+            if (item.state === "lost")
+                return;
+            const lost = dispatched !== false && (!status || status >= 500);
+            _promptResult(id, group, item, ok ? "accepted" : lost ? "lost" : "rejected", data?.id, dispatched === false, delayed);
+        });
+    }
+
+    function _checkSession(id: string): void {
+        const turn = _promptTurns[id];
+        if (!turn?.check || turn.check.mark !== _touched[id]) {
+            actions.check(id, null);
+            return;
+        }
+        const check = turn.check = { generation: link.generation, mark: _touched[id], refresh: turn.check.refresh };
+        actions.check(id, null, data => {
+            if (!P.validActivity(data, id) || _promptTurns[id] !== turn || check.mark !== _touched[id]
+                    || turn.check !== check || check.generation !== link.generation)
+                return;
+            check.validated = true;
+            if (check.refresh)
+                pending.refresh(true);
+        });
+    }
+
+    function _promptResult(id: string, group: var, item: var, state: string, serverID: var, unsent: bool, delayed = false): void {
+        const late = item.state === "uncertain" || (item.state === "lost" && state === "accepted");
+        if (_sending[id] !== group || (!late && item.state !== "pending"))
+            return;
+        const attempt = _recovery?.key === group.key && !recoveryFailed ? _recovery : null;
+        if (attempt?.inbox.has(item.id) && (state === "lost" || state === "uncertain")) {
+            state = "accepted";
+            serverID = item.id;
+        }
+        if (attempt && !delayed && state === "accepted" && serverID === item.id && !attempt.cancelled.has(item.id))
+            attempt.inbox.set(item.id, { id: item.id, payload: { text: item.text } });
+        item.state = state;
+        group.waiting = group.items.some(p => p.state === "pending");
+        group.uncertain = group.items.some(p => p.state === "uncertain" || p.state === "lost");
+        const turn = item.turn;
+        turn.waiting = group.items.some(p => p.turn === turn && p.state === "pending");
+        turn.uncertain = group.items.some(p => p.turn === turn && (p.state === "uncertain" || p.state === "lost"));
+        if (state === "accepted")
+            turn.accepted = true;
+        const i = _indexOf(id);
+        const current = i >= 0 && sessions[i].key === group.key;
+        const settled = !group.waiting && !group.uncertain;
+        if (settled)
+            delete _sending[id];
+        const reconnect = group.generation !== link.generation;
+        const turnSettled = turn === _promptTurns[id] && !turn.waiting && !turn.uncertain;
+        const held = _observations[id]?.result;
+        const observed = !!held && (reconnect || _syncing || !!turn.check);
+        const validate = late || (settled && reconnect) || (turnSettled && (reconnect || !!turn.check || observed));
+        if (current && turnSettled && !validate && turn.started && held?.waiting && held.outcome === "succeeded") {
+            if (!turn.accepted)
+                _put(i, _consumePrevious(sessions[i]));
+            _retireResult(id);
+        }
+        if (validate && turn === _promptTurns[id] && (turn.accepted || !turn.uncertain))
+            turn.check = { mark: _touched[id] };
+        if (i >= 0 && (validate || unsent || !current)) {
+            if (_metadata[id])
+                _checkMetadata(id);
+            else if (!_syncing || _syncActivity || Object.keys(_metadata).length)
+                _checkSession(id);
+        }
+        if (settled)
+            _sendingChanged();
+        if (!current || sessions[i]?.key !== group.key)
+            return;
+
+        if (state === "accepted" && P.isServerID(serverID))
+            actions.observePrompt(id, serverID, item.local);
+        const failedStart = turn === _promptTurns[id] && turn.started && !turn.waiting && !turn.accepted && turn.mark === _touched[id];
+        if (failedStart) {
+            delete _starting[id];
+            if (!turn.uncertain) {
+                turn.rejected = _syncing || observed || validate;
+                turn.withheldAt = null;
+            }
+        }
+        if (late && state === "accepted" && !sessions[i].messages.some(m => m.role === "user" && m.id === serverID)) {
+            _cancelMessages(id);
+            _reload[id] = "deferred";
+        }
+        if (!late || sessions[i].terminalPrompt === item.local)
+            _publishPrompt(i, item, serverID, failedStart, late, group.inbox);
+        if (state === "accepted" && !_idle[id] && !sessions[i].executing)
+            _patch(id, { provisional: true });
+        if (settled)
+            _trim();
+        if (_deferred[0]?.key === group.key && !_recovery) {
+            if (state === "accepted")
+                _drainDeferred();
+            else
+                _restoreDeferred();
+        }
+        if (_promptTurns[id]?.waiting)
+            return;
+        if (validate || observed || ((reconnect || group.reconcile) && !group.uncertain) || (group.uncertain && P.isBusy(sessions[i].status))) {
+            if (!_syncing || _syncActivity)
+                pending.refresh(true);
+        } else if (_reload[id] === "deferred" && !_syncing) {
+            _loadMessages(id);
+        } else if (_earlierDemand?.id === id)
+            _resumeEarlier();
+    }
+
+    function _publishPrompt(i: int, item: var, serverID: var, failedStart: bool, late: bool, inbox: var): void {
+        const s = sessions[i];
+        const deleted = item.state === "accepted" && P.isServerID(serverID) && actions.wasRemoved(s.sessionID, serverID);
+        const confirmed = item.state === "accepted" && typeof serverID === "string" && !!serverID && !deleted;
+        const viewed = panelVisible && i === activeIndex;
+        let next = Object.assign({}, s);
+        if (late) {
+            _put(i, P.resolveTerminal(next, confirmed && serverID, false, viewed));
+            return;
+        }
+        const at = deleted || viewed ? s.messages.findIndex(m => m.role === "user" && m.id === item.local) : -1;
+        if (deleted && s.rewound === serverID)
+            delete next.rewound;
+        if (s.actionTurn?.id === item.local && (!confirmed || at < 0 || !P.isServerID(serverID)))
+            delete next.actionTurn;
+        const accepted = confirmed && P.isServerID(serverID) ? serverID : "";
+        P.settlePrompt(next, item.local, accepted, item.state === "rejected");
+        if (accepted) {
+            if (at < 0 || s.pausedText || s.inheritedText || s.compaction) {
+                next.acknowledged = new Map(s.acknowledged);
+                next.acknowledged.set(item.local, serverID);
+            }
+        } else {
+            const retiredPrompt = s.pendingTurn?.prompt === item.local;
+            if (at < 0 && s.messages.some(m => m.role === "user" && m.id === item.local)) {
+                next.acknowledged = new Map(s.acknowledged);
+                next.acknowledged.set(item.local, null);
+            }
+            if (s.pausedText?.user === item.local)
+                next.pausedText = null;
+            if (s.inheritedText)
+                next.inheritedText = P.filterInherited(s.inheritedText, part => part.user === item.local);
+            if (s.compaction) {
+                const events = P.filterCompactions(s.compaction, entry => entry.user === item.local, retiredPrompt);
+                if (events)
+                    next.compaction = events;
+                else
+                    delete next.compaction;
+            }
+        }
+        if (at >= 0) {
+            next.messages = P.publishPrompts(P.invalidateTextGenerations(s).messages, new Map([[item.local, confirmed ? serverID : null]]));
+            if (accepted && !s.messages.some(m => P.transcriptKey(m) === serverID))
+                P.acknowledgeAnswers(next, next.messages, item.local, serverID);
+        }
+        if (accepted && inbox?.has(accepted))
+            next = P.resolveInbox(next, accepted, !inbox.get(accepted), !viewed, inbox);
+        if (s.terminalPrompt === item.local)
+            _put(i, P.resolveTerminal(next, confirmed && serverID, item.state === "uncertain", viewed));
+        else if (at >= 0 || next.actionTurn !== s.actionTurn || next.rewound !== s.rewound || next.pausedText !== s.pausedText || next.inheritedText !== s.inheritedText
+                || next.acknowledged !== s.acknowledged || next.compaction !== s.compaction || next.pendingTurn !== s.pendingTurn
+                || next.textCursor !== s.textCursor || next.sentPrompt !== s.sentPrompt || next.skippedText !== s.skippedText)
+            _put(i, next);
+        if (!confirmed || at < 0)
+            _reload[s.sessionID] = "deferred";
+        if ((item.state === "lost" || item.state === "uncertain") && _recovery?.key === s.key && !_recovery.inboxReady && !recoveryFailed) {
+            _recovery.unconfirmed = (_recovery.unconfirmed || []).concat(item);
+            return;
+        }
+        if (item.state !== "accepted") {
+            _sendFailed(s.key, failedStart, item.state === "rejected" ? "Could not send the message"
+                : "Could not confirm the message. Check the conversation before sending again.", item.local);
+            _keepEdit(s.sessionID, item.text, item.owner);
+        }
+        item.text = "";
+        item.owner = null;
+    }
+
+    function _sendFailed(key: int, started: bool, text: string, local = ""): void {
+        const i = P.indexOfKey(sessions, key);
+        const s = sessions[i];
+        const viewed = !s.sessionID || (panelVisible && i === activeIndex);
+        _put(i, P.sendFailed(viewed ? P.invalidateTextGenerations(s) : s, started, text, Date.now(), !viewed, local));
+        _trim();
+        toast(text);
+    }
+
+    function stop(): void {
+        const s = activeSession;
+        if (!online || !s || !s.sessionID)
+            return;
+        const id = s.sessionID;
+        const targets = P.stopTargets(s).filter(target => sessions[pending.ownerIndex(target)]?.key === s.key);
+        _restoreDeferred();
+        targets.forEach(target => Api.interrupt(root, target, (ok, data, status, gen) => {
+            if (gen !== link.generation || !_owns(id, s.key))
+                return;
+            if (!ok) {
+                toast("Could not stop the session");
+            } else if (target === id && data && data.interrupted === false) {
+                delete _starting[id];
+                pending.refresh(true);
+            }
+        }));
+    }
+
+    function setModel(ref: string): void {
+        const s = activeSession;
+        const model = P.parseModelRef(ref);
+        if (!online || !s || !model)
+            return;
+        const text = P.formatModelRef(model);
+        const id = s.sessionID;
+        if (!id) {
+            if (s.status !== "draft")
+                return;
+            _put(activeIndex, Object.assign({}, s, { model: text }));
+            _listChanged();
+            return;
+        }
+        Api.selectModel(root, id, model, ok => {
+            if (!ok && _owns(id, s.key))
+                toast("Could not change the model");
+        });
+    }
+
+    function setEffort(variant: string): void {
+        const ref = activeSession ? P.parseModelRef(activeSession.model) : null;
+        if (!ref)
+            return;
+        if (!variant || variant === "default")
+            delete ref.variant;
+        else if (P.hasVariant(models, ref, variant))
+            ref.variant = variant;
+        else
+            return;
+        setModel(P.formatModelRef(ref));
+    }
+
+    function _canCompact(s: var): bool {
+        const id = s?.sessionID;
+        return online && !_syncing && !!id && _recovery?.id !== id && s.status === "idle" && !s.executing && !s.provisional
+            && !s.permission && !s.form && !s.refreshFailed && !_deleting[s.key] && !_edits[id]
+            && !_sending[id] && !_promptTurns[id]?.check && !acting[id] && !actions.sendRefusal(s, false);
+    }
+
+    function compact(): void {
+        const s = activeSession;
+        if (!_canCompact(s))
+            return;
+        const id = s.sessionID, view = _viewSeq, mark = _touched[id], generation = link.generation;
+        actions.compact(id, () => generation === link.generation && view === _viewSeq && mark === _touched[id]
+            && activeSession?.key === s.key && activeSession.sessionID === id && _canCompact(activeSession));
+    }
+
+    function exportSession(): void {
+        const s = activeSession;
+        if (online && s && s.sessionID && !exporter.start(s.sessionID, home + "/Downloads/" + P.exportFileName(s.title, new Date())))
+            toast(exporter.running ? "An export is already running" : "Could not export the session");
+    }
+
+    function replyPermission(requestID: string, decision: string): void {
+        pending.reply(activeSession, requestID, decision);
+    }
+
+    function clearRevert(sessionID: string): void {
+        if (!online) return;
+        const s = _session(sessionID);
+        if (s && s.revert?.reviewFiles)
+            toast(P.sendBlock(s, false));
+        else if (s && s.revert)
+            actions.clear(sessionID, s.revert.messageID);
+    }
+
+    function copy(text: string, done: var): void {
+        clipboard.copy(text, done);
+    }
+
+    function copyText(text: string): void {
+        clipboard.copy(text, ok => toast(ok ? "Copied to clipboard" : "Could not copy"));
+    }
+
+    function _session(sessionID: string): var {
+        return sessionID ? _tab(sessionID) ?? null : activeSession;
+    }
+
+    function _showActionHistory(sessionID: string, messages: var, boundary = "", retained = false): void {
+        if (!retained) {
+            _cancelMessages(sessionID);
+            delete _reload[sessionID];
+            if (sessionID === activeSession?.sessionID)
+                _displayRead = null;
+        }
+        const i = _indexOf(sessionID);
+        if (i < 0)
+            return;
+        const s = sessions[i];
+        const clean = P.invalidateTextGenerations(s);
+        if (boundary) {
+            const cut = actions.applyCut(sessionID, boundary, clean);
+            messages = cut.messages;
+        }
+        const inactive = s.key !== _activeKey;
+        if (!online || (inactive && (s.earlier !== "" || messages.length > Api.HISTORY_PAGE_SIZE
+                || messages.length > clean.messages.length
+                || !messages.every((m, j) => P.transcriptKey(m) === P.transcriptKey(clean.messages[j]))))) {
+            if (s.messages.length || s.pausedText || s.inheritedText || s.textCursor || s.compaction || s.acknowledged || s.pendingTurn || s.actionTurn || s.sentPrompt)
+                _put(i, P.forgetTranscript(clean));
+            return;
+        }
+        let earlier = "";
+        let confirmed;
+        if (boundary) {
+            const lostPage = s.earlier !== "";
+            if (lostPage && s.key === _activeKey)
+                _reload[sessionID] = "deferred";
+            earlier = lostPage ? undefined : s.earlier;
+            confirmed = P.truncateRange(clean.confirmed, messages, boundary);
+        } else {
+            confirmed = P.confirmedRange(messages);
+            if (inactive)
+                messages = clean.messages.slice(0, messages.length);
+        }
+        _put(i, Object.assign({}, P.forgetTranscript(clean), { messages, earlier, confirmed }));
+        _trim();
+    }
+
+    function _offerEdit(sessionID: string, text: string, owner: var, refresh: bool): void {
+        if (!_syncing && refresh)
+            _loadMessages(sessionID, true);
+        _keepEdit(sessionID, text, owner);
+    }
+
+    function _keepEdit(sessionID: string, text: string, owner: var): void {
+        const pending = _edits[sessionID] || [];
+        pending.unshift({ owner: owner, text: text });
+        _edits[sessionID] = pending;
+        _editsChanged();
+        if (online)
+            composeText(text, sessionID);
+    }
+
+    function takeEdit(sessionID: string, owner: var): string {
+        const pending = _edits[sessionID];
+        if (!pending)
+            return "";
+        const mine = edit => !edit.owner || edit.owner === owner || edit.owner.retired;
+        const text = pending.filter(mine).map(edit => edit.text).join("\n\n");
+        const left = pending.filter(edit => !mine(edit));
+        if (left.length)
+            _edits[sessionID] = left;
+        else
+            delete _edits[sessionID];
+        _editsChanged();
+        return text;
+    }
+
+    function editAndResend(messageID: string, sessionID: string, owner: var): void {
+        const s = _session(sessionID);
+        if (online && s && _recovery?.id !== sessionID)
+            actions.edit(s, messageID, { key: s.key, generation: link.generation, owner: owner });
+    }
+
+    function retryMessage(messageID: string, sessionID: string, owner: var): void {
+        const s = _session(sessionID);
+        if (online && s && _recovery?.id !== sessionID)
+            actions.retry(s, messageID, { key: s.key, generation: link.generation, owner: owner });
+    }
+
+    function forkAt(messageID: string, sessionID: string): void {
+        if (online)
+            actions.fork(_session(sessionID), messageID);
+    }
+
+    FileView {
+        id: stateFile
+        path: root._statePath
+        blockLoading: true
+        watchChanges: false
+        printErrors: false
+    }
+
+    Process {
+        id: stateWriter
+
+        onExited: (exitCode, exitStatus) => {
+            const written = root._writingState;
+            root._writingState = "";
+            if (exitCode === 0)
+                root._savedState = written;
+            else
+                console.warn("Opencode: could not write", root._statePath);
+            if (written !== root._desiredState)
+                root._writeState();
+        }
+    }
+
+    Timer {
+        id: metadataWait
+        interval: 10000
+        onTriggered: link.syncFailed("Could not check the open sessions")
+    }
+
+    Timer {
+        id: metadataRetry
+        interval: 500
+        onTriggered: Object.keys(root._metadata).forEach(id => {
+            if (root._metadata[id]?.retry)
+                root._checkMetadata(id);
+        })
+    }
+
+    Timer {
+        id: startingWatch
+        interval: P.STARTING_MS + 200
+        onTriggered: {
+            const expired = P.expiredStarting(root._starting, Date.now());
+            expired.forEach(id => delete root._starting[id]);
+            if (Object.keys(root._starting).length)
+                startingWatch.restart();
+            if (expired.length)
+                pending.refresh(true);
+        }
+    }
+
+    Timer {
+        id: promptWatch
+        interval: 1000
+        repeat: true
+        onTriggered: root._checkPrompts()
+    }
+
+    Timer {
+        id: createWatch
+        interval: 1000
+        repeat: true
+        onTriggered: {
+            const now = Date.now();
+            for (const key in root._creating) {
+                const creation = root._creating[key];
+                if (creation.deadline <= now)
+                    root._finishCreation(creation, null);
+            }
+        }
+    }
+
+    IpcHandler {
+        target: "opencode"
+
+        function status(): string {
+            return root.connection + " " + root.serverVersion;
+        }
+
+        function eventCount(): string {
+            return String(link.eventCount);
+        }
+
+        function sessions(): string {
+            return JSON.stringify(root.sessions.map((s, i) => ({
+                sessionID: s.sessionID,
+                directory: s.directory,
+                model: s.model,
+                status: s.status,
+                messages: s.messages.length,
+                title: s.title,
+                active: i === root.activeIndex,
+                unseen: s.unseen,
+                permission: s.permission ? s.permission.id : "",
+                form: s.form ? s.form.id : ""
+            })));
+        }
+
+        function session(index: int): string {
+            return JSON.stringify(P.ipcSession(root.sessions[index] ?? null, P.IPC_REPLY_MAX));
+        }
+
+        function messages(index: int, first: int, count: int): string {
+            return JSON.stringify(P.ipcMessages(root.sessions[index] ?? null, first, count, P.IPC_REPLY_MAX));
+        }
+
+        function messageText(index: int, at: int, offset: int): string {
+            return JSON.stringify(P.ipcMessageText(root.sessions[index] ?? null, at, offset, P.IPC_REPLY_MAX));
+        }
+
+        function send(text: string): void {
+            root.send(text);
+        }
+
+        function newSession(dir: string): void {
+            root.newSession(dir);
+        }
+
+        function openSession(sessionID: string): void {
+            root.openSession(sessionID);
+        }
+
+        function deleteSession(i: int): void {
+            root.deleteSession(i);
+        }
+
+        function activate(i: int): void {
+            root.activate(i);
+        }
+
+        function stop(): void {
+            root.stop();
+        }
+
+        function setModel(ref: string): void {
+            root.setModel(ref);
+        }
+
+        function replyPermission(requestID: string, decision: string): void {
+            root.replyPermission(requestID, decision);
+        }
+
+        function setEffort(variant: string): void {
+            root.setEffort(variant);
+        }
+
+        function compact(): void {
+            root.compact();
+        }
+
+        function exportSession(): void {
+            root.exportSession();
+        }
+    }
+}

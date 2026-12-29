@@ -1,0 +1,80 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import Quickshell.Io
+
+Scope {
+    id: root
+
+    required property bool shown
+    property string _payload: ""
+    property var _done: null
+    property var _queued: []
+    property bool _pending: false
+    property int _run: 0
+    property bool _ok: false
+
+    onShownChanged: {
+        if (!shown) {
+            _queued = [];
+            _done = null;
+        }
+    }
+
+    function copy(text: string, done: var): void {
+        if (!shown)
+            return;
+        if (!text || _queued.length >= 8) {
+            if (done)
+                done(false);
+            return;
+        }
+        if (_pending)
+            _queued.push({ text: text, done: done });
+        else
+            _start(text, done);
+    }
+
+    function _start(text: string, done: var): void {
+        _run++;
+        _ok = false;
+        _payload = text;
+        _done = done;
+        _pending = true;
+        proc.stdinEnabled = true;
+        proc.running = true;
+    }
+
+    function _finish(run: int): void {
+        if (!_pending || run !== _run || proc.running)
+            return;
+        const done = _done;
+        _done = null;
+        _payload = "";
+        try {
+            if (done)
+                done(_ok);
+        } finally {
+            _pending = false;
+            const next = _queued.shift();
+            if (next && shown)
+                _start(next.text, next.done);
+        }
+    }
+
+    Process {
+        id: proc
+
+        command: ["sh", "-c", "exec timeout -k 1 3 wl-copy"]
+        onStarted: {
+            proc.write(root._payload);
+            proc.stdinEnabled = false;
+        }
+        onExited: exitCode => {
+            root._ok = exitCode === 0;
+            Qt.callLater(root._finish, root._run);
+        }
+        onRunningChanged: if (!running) Qt.callLater(root._finish, root._run)
+    }
+}
