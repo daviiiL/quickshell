@@ -11,8 +11,39 @@ Item {
     id: root
 
     property var session: null
+    property int count: 0
+    signal showAgents()
+    signal back()
 
     implicitHeight: column.implicitHeight + 23
+
+    PanelLabelButton {
+        id: parentChat
+        objectName: "parentChat"
+        anchors.left: parent.left
+        anchors.leftMargin: 12
+        anchors.verticalCenter: parent.verticalCenter
+        visible: !!root.session?.parentID
+        intent: "parentChat"
+        text: "← Main chat"
+        targetKey: root.session?.parentID || ""
+        layoutPreset: PanelTheme.Menu
+        theme: PanelTheme.Primary
+        onTriggered: root.back()
+    }
+
+    PanelLabelButton {
+        id: agents
+        objectName: "agentMenuButton"
+        anchors.right: parent.right
+        anchors.rightMargin: 13
+        anchors.verticalCenter: parent.verticalCenter
+        visible: root.count > 0
+        intent: "agents"
+        text: "Subagents · " + root.count + " active  ▾"
+        layoutPreset: PanelTheme.Composer
+        onTriggered: root.showAgents()
+    }
 
     Column {
         id: column
@@ -21,8 +52,8 @@ Item {
             left: parent.left
             right: parent.right
             topMargin: 12
-            leftMargin: 18
-            rightMargin: 18
+            leftMargin: parentChat.visible ? parentChat.width + 20 : 18
+            rightMargin: agents.visible ? agents.width + 22 : 18
         }
 
         StyledText {

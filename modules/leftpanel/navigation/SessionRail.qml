@@ -23,6 +23,11 @@ Rectangle {
     readonly property bool shown: visible && Opencode.panelVisible
     readonly property var session: Opencode.activeSession
     readonly property int activeKey: session ? session.key : 0
+    readonly property int railKey: {
+        if (!session?.parentID) return activeKey;
+        const id = P.rootSession(session.sessionID,Opencode.parents);
+        return Opencode.sessions.find(s => s.sessionID === id)?.key ?? activeKey;
+    }
     readonly property bool canPickModel: Actions.canPickModel(Opencode.online, session)
     property var modelRef: P.parseModelRef(session?.model)
     readonly property var variants: modelInfo[State.modelKey(modelRef)]?.variants ?? []
@@ -55,7 +60,8 @@ Rectangle {
     function sync(): void {
         if (!shown)
             return;
-        const list = Opencode.sessions;
+        const open = new Set(Opencode.sessions.map(s => s.sessionID));
+        const list = Opencode.sessions.filter(s => !s.parentID || !open.has(P.rootSession(s.sessionID,Opencode.parents)));
         const groups = P.groupSessions(list, Opencode.home);
         const labels = {};
         groups.forEach(g => labels["d:" + g.directory] = g.label);
@@ -82,17 +88,17 @@ Rectangle {
         }
         root.groupLabels = labels;
         root.firstGroup = want.length ? want[0].group : "";
-        root.armEvent({ type: "entries", keys: list.map(s => s.key) });
+        root.armEvent({ type: "entries", keys: Opencode.sessions.map(s => s.key) });
         root.reveal();
     }
 
     function reveal(): void {
-        if (!shown || root.shownKey === root.activeKey || list.height <= 0)
+        if (!shown || root.shownKey === root.railKey || list.height <= 0)
             return;
         for (let i = 0; i < rows.count; ++i) {
-            if (rows.get(i).key !== root.activeKey)
+            if (rows.get(i).key !== root.railKey)
                 continue;
-            root.shownKey = root.activeKey;
+            root.shownKey = root.railKey;
             list.positionViewAtIndex(i, ListView.Contain);
             list.forceLayout();
             const item = list.itemAtIndex(i);
@@ -127,7 +133,7 @@ Rectangle {
             return;
         let at = 0;
         for (let i = 0; i < rows.count; ++i)
-            if (rows.get(i).key === root.activeKey)
+            if (rows.get(i).key === root.railKey)
                 at = i;
         root.activateKey(rows.get((at + step + rows.count) % rows.count).key);
     }
@@ -157,7 +163,7 @@ Rectangle {
             armEvent({ type: "hidden" });
     }
 
-    color: Colors.raisedSide
+    color: PanelTheme.rail
 
     Connections {
         target: Opencode
@@ -241,7 +247,8 @@ Rectangle {
             required property string dot
             required property bool unseen
 
-            selected: key === root.activeKey
+            selected: key === root.railKey
+            selectedSurface: GlobalStates.darkMode ? PanelTheme.selectedRail : Colors.wellOn
             readonly property bool hovering: root.shown && hovered
             readonly property string tipText: [rowLabel.truncated ? label : "", directory].filter(t => t).join("\n")
             property bool tipShown: false
@@ -256,7 +263,7 @@ Rectangle {
                 width: 13
                 height: 13
                 radius: 6.5
-                color: Colors.raisedSide
+                color: PanelTheme.rail
                 border.width: 1
                 border.color: Colors.inkDim
             }

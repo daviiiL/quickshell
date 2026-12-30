@@ -211,7 +211,7 @@ Rectangle {
 
     implicitHeight: headHeight + flick.height + inset
     radius: Theme.ui.radius.sm
-    color: literal ? "transparent" : Colors.well
+    color: literal ? "transparent" : PanelTheme.code
     border.width: literal ? 0 : Theme.ui.mainBarHairWidth
     border.color: Colors.hair
     clip: true
@@ -238,7 +238,7 @@ Rectangle {
         caps: true
         text: root.liveText ? "text" : root.lang || "code"
         textFormat: Text.PlainText
-        color: Colors.inkDimmer
+        color: PanelTheme.author
         tooltipWhenTruncated: false
     }
 
@@ -339,8 +339,8 @@ Rectangle {
             }
             textFormat: TextEdit.PlainText
             color: Colors.fgSurface
-            selectionColor: Colors.hairHot
-            selectedTextColor: Colors.fgSurface
+            selectionColor: Colors.primary
+            selectedTextColor: Colors.fgPrimary
             wrapMode: root.literal ? TextEdit.Wrap : TextEdit.NoWrap
             readOnly: true
             selectByMouse: true

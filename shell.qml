@@ -11,6 +11,8 @@ import qs.modules.notifications
 import qs.modules.keybindhints
 
 ShellRoot {
+    PanelDraft { id: panelDraft }
+
     Process {
         running: true
         command: ["sh", "-c", "[ -d /proc/acpi/button/lid ] && echo 'laptop' || echo 'desktop'"]
@@ -60,7 +62,7 @@ ShellRoot {
                 }
 
                 MainBar {}
-                LeftPanel {}
+                LeftPanel { draft: panelDraft }
                 RightPanel {}
                 NetworkOverlay {}
                 PowerProfileOverlay {}

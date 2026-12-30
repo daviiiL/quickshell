@@ -14,9 +14,35 @@ Scope {
     property bool _pending: false
     property int _run: 0
     property bool _ok: false
+    property var reader: null
+
+    function readFiles(urls: var, done: var): bool {
+        if (!shown || reader || paste.running) return false;
+        reader = done;
+        paste.command = ["timeout", "8", "python3", "-I", Quickshell.shellPath("scripts/opencode-attachments.py")].concat(urls);
+        paste.running = true;
+        return true;
+    }
+
+    Process {
+        id: paste
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const done = root.reader;
+                root.reader = null;
+                let result;
+                try { result = JSON.parse(text); }
+                catch (e) { result = {error:"Could not read the attachment"}; }
+                if (done) done(result);
+            }
+        }
+    }
 
     onShownChanged: {
         if (!shown) {
+            if (reader) reader({});
+            reader = null;
+            paste.running = false;
             _queued = [];
             _done = null;
         }

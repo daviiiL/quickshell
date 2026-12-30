@@ -1,6 +1,8 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
+import QtQuick.Shapes
 import "../controls"
 import "../PanelActions.js" as Actions
 import qs.common
@@ -13,24 +15,30 @@ Item {
 
     property string role: "assistant"
     property string text: ""
+    property var fileTags: []
     property string author: ""
+    property string deliveryStatus: ""
     property bool streaming: false
     property string appendGeneration: ""
     property bool outlined: false
     readonly property Item frame: bubble
     readonly property bool mine: role === "user"
     readonly property bool isError: role === "error"
+    readonly property bool expanded: !mine && !isError && !streaming && (view ? view.width : width) > PanelTheme.compactWidth
+    readonly property real proseWidth: expanded ? Math.min(limit, PanelTheme.proseWidth) : limit
+    readonly property real proseOffset: expanded ? PanelTheme.readingInset(limit) : 0
 
     readonly property int padX: mine ? 12 : 0
     readonly property int padY: mine ? 9 : 0
-    readonly property real maxWidth: mine ? Math.floor(width * 0.9) : width
+    readonly property real maxWidth: mine ? Math.min(Math.floor(width * 0.9), PanelTheme.proseWidth) : width
     property int limit: 1
     Binding on limit {
         when: column.visible
         restoreMode: Binding.RestoreNone
         value: Math.max(1, root.maxWidth - 2 * root.padX)
     }
-    readonly property real naturalWidth: Math.ceil(Math.max(who.implicitWidth, single ? single.naturalWidth : limit))
+    readonly property real naturalWidth: Math.ceil(Math.max(who.implicitWidth, fileTags.length * 90,
+        single ? single.naturalWidth : text ? limit : 0))
     readonly property int pending: visible && (schedule.running || reveal.running || dirty) ? 1 : 0
     readonly property int measureLimit: 240
     readonly property int streamLimit: 4096
@@ -200,8 +208,8 @@ Item {
         const b = r.block;
         if (b.kind !== "table") return b;
         if (!r.display)
-            r.display = Markdown.tableView(b, { link: Colors.primary, codeBg: Colors.well, ink: Colors.fgSurface,
-                mono: Theme.font.family.mono, strongWeight: Theme.font.roles.bodyStrong.weight, body: Theme.font.roles.body });
+            r.display = Markdown.tableView(b, { link: Colors.primary, codeBg: Colors.surfaceContainerHigh, ink: Colors.fgSurface,
+                mono: Theme.font.family.mono, strongWeight: PanelTheme.reading.strongWeight, body: PanelTheme.reading.cell });
         return r.display;
     }
 
@@ -223,10 +231,13 @@ Item {
         reveal.stop();
         const until = Date.now() + sliceMs, active = [];
         const top = viewport - buffer, bottom = viewport + extent + buffer;
-        const gap = live ? 0 : 8;
+        const reading = expanded ? PanelTheme.expandedReading : PanelTheme.reading;
+        const gap = live ? 0 : mine || isError ? 8 : reading.gap;
         let y = 0, more = false, anchor = null;
         for (let i = 0; i < records.length; ++i) {
             const r = records[i];
+            if (i && !live && r.block.heading)
+                y += reading.sectionGap - gap;
             const followingTail = live && view?.follow && i === records.length - 1;
             const near = !view || (y + r.height >= top && (y <= bottom || followingTail));
             if (r.item) {
@@ -306,6 +317,7 @@ Item {
     onViewportChanged: relayout()
     onExtentChanged: relayout()
     onLimitChanged: relayout()
+    onExpandedChanged: relayout()
     Component.onCompleted: {
         ready = true;
         dirty = true;
@@ -329,35 +341,105 @@ Item {
     Rectangle {
         id: bubble
 
-        x: root.mine ? root.width - width : 0
+        x: root.mine ? Math.min(root.width, PanelTheme.readingInset(root.width) + PanelTheme.proseWidth) - width : 0
         width: root.mine ? Math.min(root.naturalWidth + 2 * root.padX, root.maxWidth) : root.width
-        height: column.y + column.height + root.padY
+        height: column.y + column.height + root.padY + (tags.visible ? tags.height + 4 : 0)
 
         radius: root.mine ? Theme.ui.radius.lg : 0
         topRightRadius: root.mine ? Theme.ui.radius.sm : 0
-        color: root.mine ? Colors.surfaceContainerHigh : "transparent"
+        color: root.deliveryStatus ? PanelTheme.pendingBubble : root.mine ? PanelTheme.bubble : "transparent"
         border.width: 0
 
         MessageOutline {
             visible: root.mine && root.outlined
         }
 
+        Loader {
+            active: !!root.deliveryStatus
+            anchors.fill: parent
+            sourceComponent: Shape {
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: Qt.alpha(PanelTheme.author, 0.36)
+                    strokeWidth: 1
+                    strokeStyle: ShapePath.DashLine
+                    dashPattern: [4, 4]
+                    PathRectangle {
+                        width: bubble.width
+                        height: bubble.height
+                        radius: bubble.radius
+                        topRightRadius: bubble.topRightRadius
+                        strokeAdjustment: 1
+                    }
+                }
+                MaterialSymbol {
+                    x: who.x
+                    y: who.y + (who.height - height) / 2
+                    icon: "schedule"
+                    iconRole: "sm"
+                    fontColor: who.color
+                    Accessible.ignored: true
+                }
+            }
+        }
+
         StyledText {
             id: who
-            x: root.padX
+            objectName: root.deliveryStatus ? "pendingStatus" : ""
+            x: root.padX + root.proseOffset
             y: root.padY
+            leftPadding: root.deliveryStatus ? Theme.font.icons.sm + 4 : 0
             width: Math.min(implicitWidth, column.width)
             role: "caption"
-            caps: true
+            caps: !root.deliveryStatus
             font.underline: !root.mine && root.outlined
-            text: root.mine ? "you" : root.isError ? "error" : (root.author || "assistant")
+            text: root.deliveryStatus || (root.mine ? "you" : root.isError ? "error" : (root.author || "assistant"))
             textFormat: Text.PlainText
-            color: root.isError ? PanelTheme.alert : Colors.inkDimmer
+            color: root.isError ? PanelTheme.alert : PanelTheme.author
+        }
+
+        Flow {
+            id: tags
+            x: root.padX
+            y: column.y + column.height + 4
+            width: column.width
+            spacing: 5
+            visible: root.mine && root.fileTags.length > 0
+            Repeater {
+                model: root.fileTags
+                delegate: Rectangle {
+                    id: chip
+                    required property int index
+                    required property var modelData
+                    width: caption.implicitWidth + 16
+                    height: caption.implicitHeight + 6
+                    color: Qt.alpha(PanelTheme.primary, 0.09)
+                    border.color: Qt.alpha(PanelTheme.primary, 0.18)
+                    radius: Theme.ui.radius.sm
+                    StyledText {
+                        id: caption
+                        objectName: "attachment-" + chip.index
+                        anchors.centerIn: parent
+                        role: "caption"
+                        color: GlobalStates.darkMode ? PanelTheme.primary : Colors.fgPrimaryContainer
+                        textFormat: Text.PlainText
+                        text: chip.modelData.label
+                    }
+                    HoverHandler { id: hover }
+                    ToolTip {
+                        visible: hover.hovered && !!chip.modelData.name
+                        contentItem: StyledText {
+                            text: chip.modelData.name
+                            textFormat: Text.PlainText
+                        }
+                    }
+                }
+            }
         }
 
         Item {
             id: column
-            x: who.x
+            x: root.padX
             y: who.y + who.height + 3
             width: bubble.width - 2 * root.padX
             visible: root.owner === root.displaying
@@ -417,8 +499,8 @@ Item {
                 textFormat: TextEdit.PlainText
                 font: Theme.font.fonts.body
                 color: Colors.fgSurface
-                selectionColor: Colors.hairHot
-                selectedTextColor: Colors.fgSurface
+                selectionColor: Colors.primary
+                selectedTextColor: Colors.fgPrimary
                 wrapMode: TextEdit.Wrap
                 readOnly: true
                 selectByMouse: true
@@ -447,12 +529,14 @@ Item {
             readonly property Component factory: proseBlock
             readonly property TextEdit editor: edit
             readonly property real naturalWidth: block.text.length > root.measureLimit ? root.limit : edit.implicitWidth
-            width: root.limit
+            x: root.proseOffset
+            width: root.proseWidth
             height: edit.implicitHeight
             onHeightChanged: root.relayout()
 
             ProseBlock {
                 id: edit
+                expanded: root.expanded
                 width: row.width
                 block: row.block
                 onLinkActivated: link => Opencode.openLink(link)
@@ -465,6 +549,7 @@ Item {
         id: tableBlock
         TableBlock {
             readonly property Component factory: tableBlock
+            x: Math.min(root.proseOffset, Math.floor((root.limit - width) / 2))
             width: Math.min(root.limit, naturalWidth)
             onHeightChanged: root.relayout()
             onLinkActivated: link => Opencode.openLink(link)
@@ -476,6 +561,7 @@ Item {
         id: codeBlock
         CodeBlock {
             id: codeItem
+            x: Math.min(root.proseOffset, Math.floor((root.limit - width) / 2))
             readonly property Component factory: codeBlock
             availableWidth: root.limit
             Binding on width {

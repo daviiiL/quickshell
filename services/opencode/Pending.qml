@@ -27,6 +27,13 @@ Scope {
     property var _forms: []
 
     property var _parents: ({})
+    property var runningIDs: []
+
+    function activity(id: string, running: bool): void {
+        if (_status) _status.changes.set(id,running);
+        if (running !== runningIDs.includes(id))
+            runningIDs = running ? runningIDs.concat([id]) : runningIDs.filter(key => key !== id);
+    }
     property var _tabs: []
     property var _strangers: ({})
     property var _unresolved: new Set()
@@ -44,11 +51,14 @@ Scope {
         return P.ownerOf(sessionID, sessions, _parents);
     }
 
-    function noteParent(child: string, parent: string): void {
+    function noteParent(child: string, parent: string, info = null): void {
         _retire(read => read.lookup === child);
         const previous = sessions[ownerIndex(child)]?.key;
-        const changed = _parents[child] && _parents[child] !== parent;
+        const known = _parents[child];
+        const changed = known && known !== parent;
         _parents[child] = parent;
+        if (info) _about(child,info);
+        if (known !== parent) _parentsChanged();
         delete _strangers[child];
         const current = sessions[ownerIndex(child)];
         const moved = changed && previous !== current?.key;
@@ -70,6 +80,7 @@ Scope {
         _retire(read => gone.includes(read.lookup));
         _parents = P.pruneParents(_parents, sessionID);
         gone.forEach(id => {
+            activity(id,false);
             _unresolved.delete(id);
             if (_status)
                 _status.forgotten.add(id);
@@ -126,7 +137,7 @@ Scope {
         _forms = _forms.filter(entry => entry.key !== key || entry.form.sessionID !== origin
             || (!form && closedID !== undefined && entry.form.id !== closedID));
         if (form?.id)
-            _forms.unshift({ key, form: { id: form.id, sessionID: origin, title: form.title || "" } });
+            _forms.unshift({ key, form: P.formInfo(form, origin) });
     }
 
     function _remainingForm(key: int): var {
@@ -446,6 +457,7 @@ Scope {
     }
 
     function cancel(): void {
+        runningIDs = [];
         _gen++;
         _stopStatus();
         _retire(() => true);
@@ -552,6 +564,7 @@ Scope {
             if (ownerIndex(id) >= 0)
                 return;
             _parents[id] = parent;
+            _parentsChanged();
             _about(id, data);
             if (ownerIndex(parent) >= 0)
                 _listBranch(id);
@@ -601,7 +614,7 @@ Scope {
         _gen++;
         _retire(read => read.kind);
         _collisions = [];
-        const attempt = _status = { due: _reconcileDue, forgotten: new Set() };
+        const attempt = _status = { due: _reconcileDue, forgotten: new Set(), changes:new Map() };
         _reconcileDue = false;
         const marks = Object.assign({}, touched);
         const stamp = attempt.due ? statusStamp() : null;
@@ -618,6 +631,12 @@ Scope {
             relist.stop();
             _dirty = Object.create(null);
             _failures = 0;
+            const live = new Set(Object.keys(data).filter(id => data[id].type === "running"));
+            for (const [id,busy] of attempt.changes) {
+                if (busy) live.add(id);
+                else live.delete(id);
+            }
+            runningIDs = Array.from(live);
             activeObserved(data);
             if (_reconcileDue) {
                 refresh(false);

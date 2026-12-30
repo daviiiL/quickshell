@@ -11,6 +11,12 @@ import qs.modules.leftpanel
 
 Scope {
     id: scope
+    property var draft: null
+
+    readonly property int gripWidth: 14
+    property int preferredWidth: Theme.ui.aiPanelWidth
+    readonly property int maxWidth: Math.max(Theme.ui.aiPanelWidth, dock?.modelData.width ?? 0)
+    readonly property int panelWidth: Math.min(preferredWidth, maxWidth)
 
     readonly property Item host: !GlobalStates.leftPanelOpen ? null
         : Opencode.detached ? floatingHost : dock?.host ?? null
@@ -71,7 +77,7 @@ Scope {
             }
 
             readonly property int shadowRoom: 60
-            implicitWidth: Theme.ui.aiPanelWidth + shadowRoom
+            implicitWidth: Math.min(modelData.width, scope.panelWidth + shadowRoom)
             mask: Region { item: maskArea }
             exclusiveZone: 0
             visible: scope.host === dockHost
@@ -83,20 +89,20 @@ Scope {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.left: parent.left
-                width: Theme.ui.aiPanelWidth
+                width: scope.panelWidth
             }
 
             PopupSurface {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.left: parent.left
-                width: Theme.ui.aiPanelWidth
+                width: maskArea.width
                 dockedEdge: "left"
 
                 transform: Translate {
                     NumberAnimation on x {
                         running: root.visible
-                        from: -(Theme.ui.aiPanelWidth + root.shadowRoom)
+                        from: -root.implicitWidth
                         to: 0
                         duration: Theme.anim.durations.sm
                         easing.type: Easing.BezierSpline
@@ -151,8 +157,42 @@ Scope {
         Keys.onEscapePressed: GlobalStates.leftPanelOpen = false
 
         OpencodePanel {
+            draft: scope.draft
             anchors.fill: parent
             onCloseRequested: GlobalStates.leftPanelOpen = false
+        }
+
+        MouseArea {
+            objectName: "dockResize"
+            visible: !!scope.host
+            anchors.right: parent.right
+            height: parent.height
+            width: scope.gripWidth
+            cursorShape: Qt.SizeHorCursor
+            hoverEnabled: true
+            preventStealing: true
+            property real offset: 0
+            onPressed: mouse => {
+                if (Opencode.detached)
+                    Window.window.startSystemResize(Qt.RightEdge);
+                else
+                    offset = x + mouse.x - scope.panelWidth;
+            }
+            onPositionChanged: mouse => {
+                if (pressed && !Opencode.detached)
+                    scope.preferredWidth = Math.round(Math.max(Theme.ui.aiPanelWidth,
+                        Math.min(scope.maxWidth, x + mouse.x - offset)));
+            }
+
+            Rectangle {
+                readonly property real scaleFactor: Screen.devicePixelRatio || 1
+                x: Math.round((parent.width - width) * scaleFactor / 2) / scaleFactor
+                y: Math.round((parent.height - height) * scaleFactor / 2) / scaleFactor
+                width: Math.round(4 * scaleFactor) / scaleFactor
+                height: Math.round(64 * scaleFactor) / scaleFactor
+                radius: width / 2
+                color: parent.pressed ? Colors.inkDim : parent.containsMouse ? Colors.inkDimmer : Colors.inkFaint
+            }
         }
     }
 }

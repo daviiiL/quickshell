@@ -76,6 +76,7 @@ Singleton {
             return out;
         }
 
+        readonly property font readingBody: Qt.font({ family: themeFont.family.inter, pixelSize: TS.reading(rem, true).body.px })
         readonly property font code: Qt.font({ family: themeFont.family.mono, pixelSize: themeFont.roles.caption.px })
 
         readonly property var icons: {

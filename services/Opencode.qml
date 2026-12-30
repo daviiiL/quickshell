@@ -46,6 +46,8 @@ Singleton {
     readonly property bool canCompact: _canCompact(activeSession)
     readonly property var answered: pending.answers(_activeKey)
     readonly property var askers: pending.askers
+    readonly property var parents: pending._parents
+    readonly property var runningIDs: pending.runningIDs
 
     readonly property string _statePath: home + "/.local/state/quickshell/opencode-panel.json"
     property int _activeKey: 0
@@ -73,8 +75,15 @@ Singleton {
     property var _recovery: null
     property var _deferred: []
     property string _livePart: ""
+    property string _reasoningPart: ""
+    readonly property bool reasoning: online && !!_reasoningPart && P.isBusy(activeSession?.status)
+        && !activeSession.permission && !activeSession.form
+    on_ActiveKeyChanged: _reasoningPart = ""
     readonly property int waitingCount: _deferred.length
-    readonly property int queuedCount: activeSession?.messages.filter(row => row.inbox).length || 0
+    readonly property var queuedMessages: activeSession?.messages.filter(row => row.inbox) || []
+    readonly property int queuedCount: queuedMessages.length
+    readonly property var waitingMessages: _deferred.filter(item => item.key === _activeKey)
+        .map(item => ({ text: item.text, fileTags: P.fileTags(item.files) }))
     readonly property bool recoveryFailed: !!_recovery?.failed
     readonly property bool canRetryHistory: recoveryFailed || (!_recovery && !!activeSession?.refreshFailed && !!_idle[activeSession.sessionID])
     property var _promptTurns: ({})
@@ -145,6 +154,7 @@ Singleton {
         id: link
         wanted: root.wanted
         onGenerationChanged: {
+            root._reasoningPart = "";
             root._abandonRecovery();
             actions.invalidate();
             root._openingSessions = Object.create(null);
@@ -162,7 +172,22 @@ Singleton {
             root._starting = {};
             pending.cancel();
         }
-        onEvent: ev => root.event(ev)
+        onEvent: ev => {
+            if (ev.type === "session.reasoning.delta" || ev.type === "session.reasoning.ended") {
+                const data = ev.data;
+                if (!root.online || !data?.sessionID || data.sessionID !== root.activeSession?.sessionID) return;
+                const part = P.textPartID(data);
+                if (!part) return;
+                if (ev.type === "session.reasoning.ended") {
+                    if (root._reasoningPart === part) root._reasoningPart = "";
+                } else if (typeof data.delta === "string" && data.delta && root._reasoningPart !== part
+                        && P.isBusy(root.activeSession.status) && !actions.wasRemoved(data.sessionID, data.assistantMessageID)) {
+                    root._reasoningPart = part;
+                }
+                return;
+            }
+            root.event(ev);
+        }
         onReconnected: root.reconnected()
     }
 
@@ -309,8 +334,9 @@ Singleton {
 
     function _infoFields(info: var, session: var): var {
         if (typeof info.parentID === "string" && info.parentID)
-            pending.noteParent(info.id, info.parentID);
+            pending.noteParent(info.id, info.parentID, info);
         return {
+            parentID: P.isSessionID(info.parentID) && info.parentID !== info.id ? info.parentID : session.parentID || "",
             title: typeof info.title === "string" ? info.title : session.title,
             model: P.formatModelRef(info.model) || session.model,
             cost: typeof info.cost === "number" ? info.cost : session.cost
@@ -373,7 +399,7 @@ Singleton {
         _activeKey = held ? r.sessions[r.sessions.length - 1].key : r.activeKey;
         sessions = r.sessions;
         if (held)
-            _keepEdit("draft:" + _activeKey, held.map(item => item.text).join("\n\n"), null);
+            _restoreFiles("draft:" + _activeKey, held);
         if (r.wasActive)
             _activated(load, false);
         else
@@ -566,17 +592,27 @@ Singleton {
         });
     }
 
+    function _restoreFiles(id: string, items: var): void {
+        const files = [];
+        const texts = items.map(item => {
+            if (!item.files?.length) return item.text;
+            files.push(...item.files);
+            return item.text.slice(0, item.files[0].mention.start).trim();
+        });
+        _keepEdit(id, texts.filter(Boolean).join("\n\n"), items[0].owner || null, files);
+    }
+
     function _restoreDeferred(): void {
         const held = _deferred;
         _deferred = [];
         if (held.length && P.indexOfKey(sessions, held[0].key) >= 0)
-            _keepEdit(held[0].id, held.map(item => item.text).join("\n\n"), null);
+            _restoreFiles(held[0].id, held);
     }
 
     function _restoreUnconfirmed(attempt: var): void {
         for (const item of attempt?.unconfirmed || []) {
             if (item.state !== "accepted" && _owns(attempt.id, attempt.key))
-                _keepEdit(attempt.id, item.text, item.owner);
+                _restoreFiles(attempt.id, [item]);
             item.text = "";
             item.owner = null;
         }
@@ -643,7 +679,7 @@ Singleton {
             return;
         }
         _deferred = _deferred.slice(1);
-        if (!_submit(item.text, true)) {
+        if (!_submit(item.text, true, item.skills, item.files)) {
             _deferred = [item].concat(_deferred);
             _restoreDeferred();
         }
@@ -1428,7 +1464,11 @@ Singleton {
         if (ev.type === "session.inbox.delivered")
             _observeInboxDelivery(id, ev.data.inboxID);
         if (ev.type === "session.created" && typeof ev.data.parentID === "string" && ev.data.parentID)
-            pending.noteParent(id, ev.data.parentID);
+            pending.noteParent(id, ev.data.parentID, ev.data);
+        if (ev.type === "session.execution.started" || P.isTurnEnd(ev.type))
+            pending.activity(id,ev.type === "session.execution.started");
+        if (ev.type === "session.renamed" && pending._parents[id])
+            pending._about(id,Object.assign({},pending.askers[id],{title:ev.data.title}));
         const relayed = P.isRelayed(ev.type);
         const i = pending.ownerIndex(id);
         if (i >= 0) {
@@ -1470,6 +1510,11 @@ Singleton {
         const oldStage = ev.type === "session.revert.staged" && actions.confirmedRemoval(id, ev.data.revert?.messageID);
         const now = Date.now();
         const viewed = panelVisible && index === activeIndex;
+        if (viewed && _reasoningPart && (ended || ev.type === "session.execution.started"
+                || ev.type.startsWith("session.text.") || ev.type.startsWith("session.tool.")
+                || ev.type.startsWith("session.compaction.") || ev.type === "session.step.failed"
+                || (ev.type === "session.reasoning.started" && P.textPartID(ev.data) !== _reasoningPart)))
+            _reasoningPart = "";
         const missing = viewed && ended && _displayDeliveries ? _missingDeliveries(s) : null;
         const fullAction = _messageLoads[id]?.action && s.earlier === "";
         const review = ev.type === "permission.asked" || ev.type === "permission.replied";
@@ -1699,7 +1744,19 @@ Singleton {
         activate(sessions.length - 1);
     }
 
-    function openSession(sessionID: string): void {
+    function listJobs(id: string, done: var): var {
+        return Api.read(link, Api.runningJobs(id), (ok, data) => done(ok && Array.isArray(data) ? data : null));
+    }
+
+    function noteJob(job: var): void {
+        if (job.kind === "subagent" && P.isSessionID(job.childSessionID) && P.isSessionID(job.sessionID)
+                && !pending._parents[job.childSessionID])
+            pending.noteParent(job.childSessionID,job.sessionID,{title:job.description || job.title,agent:job.agent});
+        if (P.isSessionID(job.sessionID) && pending.ownerIndex(job.sessionID) < 0)
+            pending.resolveOwner(job.sessionID,null);
+    }
+
+    function openSession(sessionID: string, fromKey = 0): void {
         if (!online)
             return;
         const listed = _indexOf(sessionID);
@@ -1712,6 +1769,8 @@ Singleton {
             if (_openingSessions[sessionID] !== opening)
                 return;
             delete _openingSessions[sessionID];
+            if (fromKey && fromKey !== _activeKey)
+                return;
             if (!ok || !sessionID || data?.id !== sessionID) {
                 toast("Could not open the session");
                 return;
@@ -1787,11 +1846,23 @@ Singleton {
         });
     }
 
-    function send(text: string): bool {
-        return _submit(text, false);
+    function loadSkills(directory: string, done: var): var {
+        return Api.read(link, Api.skills(directory), (ok, data) => {
+            const list = ok && Array.isArray(data) ? data : [];
+            done(list.filter(s => typeof s?.id === "string" && s.id && !/\s/.test(s.id))
+                .map(s => ({ id: s.id, name: typeof s.name === "string" ? s.name : s.id })));
+        });
     }
 
-    function _submit(text: string, deferred: bool): bool {
+    function readFiles(urls: var, done: var): bool {
+        return clipboard.readFiles(urls, done);
+    }
+
+    function send(text: string, skills = [], files = []): bool {
+        return _submit(text, false, skills, files);
+    }
+
+    function _submit(text: string, deferred: bool, skills = [], files = []): bool {
         if (!online)
             return false;
         const body = text.trim();
@@ -1807,7 +1878,7 @@ Singleton {
                 toast("Retry loading the conversation before sending.");
                 return false;
             }
-            _deferred = _deferred.concat({ key: s.key, id: s.sessionID, text: body });
+            _deferred = _deferred.concat({ key: s.key, id: s.sessionID, text: body, skills, files });
             return true;
         }
         if (!s.sessionID && !s.model && Preferences.opencodeDefaultModel && _modelLoad) {
@@ -1816,15 +1887,15 @@ Singleton {
             return false;
         }
         const key = s.key;
-        const queued = _queue(activeIndex, body);
+        const queued = _queue(activeIndex, body, files);
         const local = queued.local, started = queued.started;
         if (s.sessionID) {
             _touch(s.sessionID);
-            _prompt(key, body, local, started);
+            _prompt(key, body, local, started, null, skills, files);
             return true;
         }
         const creation = _creating[key] = {
-            key, body, local, started, directory: s.directory, deadline: Date.now() + 30000
+            key, body, local, started, skills, files, directory: s.directory, deadline: Date.now() + 30000
         };
         createWatch.start();
         Api.create(root, P.NEW_SESSION_AGENT, s.directory, P.parseModelRef(s.model), (ok, data) => {
@@ -1877,6 +1948,8 @@ Singleton {
         if (!info || expired || info.id !== creation.created?.id || _indexOf(info.id) >= 0 || info.revert) {
             _sendFailed(key, started, creation.created ? "Could not verify the new session. Check History before sending again."
                 : expired ? "Could not create the session: the server did not answer" : "Could not create the session", local);
+            if (creation.files.length)
+                _restoreFiles("draft:" + key, [{text:body,files:creation.files}]);
             return;
         }
         pending.resetStrangers();
@@ -1885,7 +1958,7 @@ Singleton {
         delete next.draftFailures;
         _put(i, P.observeActivity(next, info.time));
         _listChanged();
-        _prompt(key, body, local, started);
+        _prompt(key, body, local, started, null, creation.skills, creation.files);
     }
 
     function _canVerifyCreation(creation: var): bool {
@@ -1924,7 +1997,7 @@ Singleton {
         }, canSend, accept);
     }
 
-    function _queue(index: int, body: string): var {
+    function _queue(index: int, body: string, files = []): var {
         const viewed = panelVisible && index === activeIndex;
         const s = viewed ? P.invalidateTextGenerations(sessions[index]) : sessions[index];
         const local = "local:" + (++_promptSeq);
@@ -1932,6 +2005,11 @@ Singleton {
         const base = started ? _consumePrevious(s) : s;
         const next = P.beginPrompt(base, local, viewed, started ? body : undefined);
         const row = { id: local, role: "user", text: body, streaming: false, inbox: true };
+        if (files.length) {
+            row.attachments = files.length;
+            row.fileTags = P.fileTags(files);
+            if (next.actionTurn?.id === local) next.actionTurn.attachments = files.length;
+        }
         _put(index, Object.assign(next, {
             status: started ? "thinking" : s.status,
             doneAt: started ? 0 : s.doneAt,
@@ -1990,7 +2068,7 @@ Singleton {
             promptWatch.stop();
     }
 
-    function _prompt(key: int, text: string, local: string, started: bool, owner = null): void {
+    function _prompt(key: int, text: string, local: string, started: bool, owner = null, skills = [], files = []): void {
         const tab = sessions[P.indexOfKey(sessions, key)];
         const id = tab.sessionID;
         delete _idle[id];
@@ -2010,7 +2088,7 @@ Singleton {
         const turn = _promptTurns[id];
         turn.mark = _touched[id];
         turn.waiting = true;
-        const item = { text, owner, local, turn, deadline: Date.now() + 30000, state: "pending" };
+        const item = { text, files, owner, local, turn, deadline: Date.now() + 30000, state: "pending" };
         group.items.push(item);
         group.waiting = true;
         _sending[id] = group;
@@ -2021,7 +2099,7 @@ Singleton {
                 return;
             const lost = dispatched !== false && (!status || status >= 500);
             _promptResult(id, group, item, ok ? "accepted" : lost ? "lost" : "rejected", data?.id, dispatched === false, delayed);
-        });
+        }, skills, files);
     }
 
     function _checkSession(id: string): void {
@@ -2051,7 +2129,7 @@ Singleton {
             serverID = item.id;
         }
         if (attempt && !delayed && state === "accepted" && serverID === item.id && !attempt.cancelled.has(item.id))
-            attempt.inbox.set(item.id, { id: item.id, payload: { text: item.text } });
+            attempt.inbox.set(item.id, { id: item.id, payload: { text: item.text, files: item.files } });
         item.state = state;
         group.waiting = group.items.some(p => p.state === "pending");
         group.uncertain = group.items.some(p => p.state === "uncertain" || p.state === "lost");
@@ -2187,7 +2265,7 @@ Singleton {
         if (item.state !== "accepted") {
             _sendFailed(s.key, failedStart, item.state === "rejected" ? "Could not send the message"
                 : "Could not confirm the message. Check the conversation before sending again.", item.local);
-            _keepEdit(s.sessionID, item.text, item.owner);
+            _restoreFiles(s.sessionID, [item]);
         }
         item.text = "";
         item.owner = null;
@@ -2219,6 +2297,19 @@ Singleton {
                 pending.refresh(true);
             }
         }));
+    }
+
+    function renameSession(title: string): bool {
+        const s = activeSession;
+        if (!online || !s?.sessionID || _deleting[s.key] || !title.trim()) {
+            toast("Rename requires a saved session and a title");
+            return false;
+        }
+        Api.rename(root, s.sessionID, title.trim(), ok => {
+            if (!ok && _owns(s.sessionID, s.key))
+                toast("Could not rename the session");
+        });
+        return true;
     }
 
     function setModel(ref: string): void {
@@ -2274,6 +2365,25 @@ Singleton {
         const s = activeSession;
         if (online && s && s.sessionID && !exporter.start(s.sessionID, home + "/Downloads/" + P.exportFileName(s.title, new Date())))
             toast(exporter.running ? "An export is already running" : "Could not export the session");
+    }
+
+    property var sendingForms: ({})
+
+    function answerForm(form: var, answer: var): void {
+        const s = activeSession;
+        if (!online || !form?.id || !form.sessionID || s?.permission || s?.form?.id !== form.id
+                || s.form.sessionID !== form.sessionID || sendingForms[form.id])
+            return;
+        sendingForms = Object.assign({}, sendingForms, { [form.id]: true });
+        Api.answerForm(root, form, answer, ok => {
+            const left = Object.assign({}, sendingForms);
+            delete left[form.id];
+            sendingForms = left;
+            const current = sessions[P.indexOfKey(sessions, s.key)]?.form;
+            if (current?.id !== form.id || current.sessionID !== form.sessionID) return;
+            if (!ok) toast("Could not submit the question response. Check your answers and retry.");
+            else pending.refresh(true);
+        });
     }
 
     function replyPermission(requestID: string, decision: string): void {
@@ -2348,21 +2458,24 @@ Singleton {
         _keepEdit(sessionID, text, owner);
     }
 
-    function _keepEdit(sessionID: string, text: string, owner: var): void {
+    function _keepEdit(sessionID: string, text: string, owner: var, files = []): void {
         const pending = _edits[sessionID] || [];
-        pending.unshift({ owner: owner, text: text });
+        pending.unshift({ owner, text, files });
         _edits[sessionID] = pending;
         _editsChanged();
         if (online)
             composeText(text, sessionID);
     }
 
-    function takeEdit(sessionID: string, owner: var): string {
+    function takeEdit(sessionID: string, owner: var, files = []): string {
         const pending = _edits[sessionID];
         if (!pending)
             return "";
         const mine = edit => !edit.owner || edit.owner === owner || edit.owner.retired;
-        const text = pending.filter(mine).map(edit => edit.text).join("\n\n");
+        const text = pending.filter(mine).map(edit => {
+            if (edit.files) files.push(...edit.files);
+            return edit.text;
+        }).join("\n\n");
         const left = pending.filter(edit => !mine(edit));
         if (left.length)
             _edits[sessionID] = left;

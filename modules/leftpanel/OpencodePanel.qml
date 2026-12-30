@@ -22,6 +22,7 @@ FocusScope {
     focus: true
 
     readonly property Item railSlot: rail
+    property alias draft: composer.draft
     readonly property Item overlaySlot: overlay
 
     readonly property var session: Opencode.activeSession
@@ -32,14 +33,14 @@ FocusScope {
     property real now: Date.now()
     property string view: "chat"
     property bool effortOpen: false
-    readonly property bool popupOpen: effortOpen || menu.open
+    readonly property bool popupOpen: effortOpen || menu.open || agents.open
     readonly property bool chatActive: view === "chat" && !popupOpen
     readonly property var editOwner: ({ retired: false })
     readonly property bool acceptsEdits: Actions.canOfferEdit(activeFocus, visible && !!Window.window?.visible && Opencode.panelVisible, online, chatActive)
 
     signal closeRequested()
 
-    readonly property string stage: connection.stage || P.stage(session, rendering, now)
+    readonly property string stage: connection.stage || (Opencode.reasoning ? "thinking" : P.stage(session, rendering, now))
     readonly property var modelInfo: State.modelIndex(Opencode.models)
     readonly property var modelRef: P.parseModelRef(session?.model)
 
@@ -53,6 +54,7 @@ FocusScope {
             return;
         const changed = root.view !== name;
         menu.close();
+        agents.open = false;
         root.effortOpen = false;
         root.view = name;
         if (name === "chat")
@@ -68,6 +70,10 @@ FocusScope {
     }
 
     function dismiss(): bool {
+        if (agents.open) {
+            agents.open = false;
+            return true;
+        }
         if (menu.open) {
             menu.close();
             return true;
@@ -76,10 +82,20 @@ FocusScope {
             root.effortOpen = false;
             return true;
         }
+        if (root.view === "chat" && root.online && root.session?.parentID && !prompt.shown) {
+            navigate(P.rootSession(root.session.parentID,Opencode.parents));
+            return true;
+        }
         if (root.view === "chat")
             return false;
         root.show("chat");
         return true;
+    }
+
+    function navigate(id: string): void {
+        if (!root.online || !id || id === root.session?.sessionID) return;
+        log.rememberPosition();
+        Opencode.openSession(id,root.sessionKey);
     }
 
     function pickModel(ref: string): void {
@@ -108,7 +124,9 @@ FocusScope {
         const id = root.session ? root.session.sessionID || "draft:" + root.sessionKey : "";
         if (!root.acceptsEdits || !id || !composer || composer.sessionKey !== root.sessionKey)
             return;
-        const text = Opencode.takeEdit(id, root.editOwner);
+        const files = [];
+        const text = Opencode.takeEdit(id, root.editOwner, files);
+        if (files.length) composer.addFiles(files);
         if (text)
             composer.insertEdit(text);
     }
@@ -178,15 +196,12 @@ FocusScope {
         target: Opencode
         function onComposeText(): void { Qt.callLater(root.offer); }
         function onEditsReleased(): void { Qt.callLater(root.offer); }
-        function onSessionsChanged(): void {
-            for (const key of Object.keys(composer.drafts))
-                if (P.indexOfKey(Opencode.sessions, Number(key)) < 0)
-                    delete composer.drafts[key];
-        }
     }
 
-    Item {
+    Rectangle {
         id: hero
+        color: GlobalStates.darkMode ? "#000000" : "transparent"
+        radius: Theme.ui.radius.md
         anchors {
             top: parent.top
             left: parent.left
@@ -271,13 +286,29 @@ FocusScope {
                 right: parent.right
             }
             session: root.session
+            count: agents.agents.length
+            onShowAgents: agents.show(true)
+            onBack: root.navigate(P.rootSession(root.session.parentID,Opencode.parents))
+        }
+
+        Rectangle {
+            objectName: "composerSurface"
+            anchors {
+                top: composer.top
+                bottom: parent.bottom
+                left: parent.left
+                right: parent.right
+            }
+            color: PanelTheme.composer
         }
 
         StatusLine {
             id: status
+            agentCount: agents.agents.length
+            onShowAgents: agents.show(false)
             visible: !chat.compactReview && !chat.covered
             anchors {
-                top: header.bottom
+                bottom: parent.bottom
                 left: parent.left
                 right: parent.right
             }
@@ -288,11 +319,12 @@ FocusScope {
 
         Composer {
             id: composer
+            allowSuggestions: root.chatActive && !prompt.visible
             enabled: !chat.covered
             card: prompt.shown ? prompt.firstStop : null
             fieldLimit: card ? Math.max(38, Math.min(120, chat.reviewFieldLimit)) : 120
             anchors {
-                bottom: parent.bottom
+                bottom: chat.compactReview || chat.covered ? parent.bottom : status.top
                 left: parent.left
                 right: parent.right
             }
@@ -300,8 +332,15 @@ FocusScope {
             onSent: log.resume()
         }
 
+        Rectangle {
+            anchors.fill: log
+            visible: log.visible && GlobalStates.darkMode
+            color: "#050505"
+        }
+
         ChatLog {
             id: log
+            agents: agents.agents
             anchors.fill: overlay
             visible: root.online
             enabled: root.view === "chat"
@@ -311,6 +350,23 @@ FocusScope {
             menuID: menu.messageID
             onTyped: text => composer.type(text)
             onMenuRequested: (item, id, keyboard) => menu.openFor(item, id, keyboard)
+            onChildRequested: id => root.navigate(id)
+        }
+
+        PanelIconButton {
+            objectName: "goLatest"
+            intent: "latest"
+            targetKey: String(root.sessionKey)
+            layoutPreset: PanelTheme.Composer
+            radius: width / 2
+            surface: Colors.raised
+            anchors.right: log.right
+            anchors.bottom: log.bottom
+            anchors.rightMargin: 18
+            anchors.bottomMargin: 12
+            visible: log.shown && root.chatActive && !composer.matches.length && log.height >= height + 24
+                && !log.follow && !log.atYEnd && log.originY + log.contentHeight - log.contentY - log.height >= 160
+            onTriggered: log.resume()
         }
 
         PermissionPrompt {
@@ -342,7 +398,7 @@ FocusScope {
             id: overlay
             height: Math.max(0, (prompt.visible ? prompt.y : composer.y) - y)
             anchors {
-                top: chat.compactReview ? parent.top : status.bottom
+                top: chat.compactReview ? parent.top : header.bottom
                 left: parent.left
                 right: parent.right
             }
@@ -386,6 +442,15 @@ FocusScope {
                 bottomMargin: 11
             }
         }
+    }
+
+    SubagentMenu {
+        id: agents
+        anchors.fill: parent
+        header: header
+        status: status
+        review: prompt
+        onPicked: id => root.navigate(id)
     }
 
     MessageMenu {

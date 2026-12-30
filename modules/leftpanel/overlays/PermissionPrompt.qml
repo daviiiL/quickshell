@@ -87,7 +87,7 @@ PanelSurface {
     }
 
     function step(from: Item, delta: int): void {
-        const stops = [body, once, always, reject, other].filter(item => item.visible);
+        const stops = [body].concat(questions.stops(),[once, always, reject, back, next, submit, other]).filter(item => item.visible);
         const at = stops.indexOf(from) + delta;
         const to = at >= 0 && at < stops.length ? stops[at] : root.returnTo;
         if (to)
@@ -98,7 +98,11 @@ PanelSurface {
         body.contentY = Math.max(0, Math.min(Math.max(0, body.contentHeight - body.height), body.contentY + by));
     }
 
-    onCardKeyChanged: refresh()
+    onCardKeyChanged: {
+        questions.page = 0;
+        questions.values = Object.create(null);
+        refresh();
+    }
     onShownChanged: refresh()
     onBlockedChanged: rearm()
     onReadableChanged: recheckEnd()
@@ -144,13 +148,23 @@ PanelSurface {
         targetKey: root.cardKey
         Keys.onTabPressed: root.step(button, 1)
         Keys.onBacktabPressed: root.step(button, -1)
+        Keys.onLeftPressed: event => {
+            event.accepted = questions.paged;
+            if (event.accepted) questions.move(-1);
+        }
+        Keys.onRightPressed: event => {
+            event.accepted = questions.paged;
+            if (event.accepted) questions.move(1);
+        }
         onRejected: {
             if (root.sent && decision && root.sent !== intent)
                 Opencode.toast("Already answered “" + root.sent + "”. Your “" + intent + "” was not sent.");
         }
         onTriggered: action => {
             if (decision) root.reply(action);
-            else if (action === "stop" && root.form) Opencode.stop();
+            else if (action === "stop" && root.form && root.armed) Opencode.stop();
+            else if (root.form && root.armed && (action === "cancel" || (action === "submit" && questions.answer)))
+                Opencode.answerForm(root.form, action === "cancel" ? null : questions.answer);
             else if (action === "clear" && root.revert && root.session) Opencode.clearRevert(root.session.sessionID);
         }
 
@@ -265,6 +279,17 @@ PanelSurface {
 
         Keys.onPressed: event => {
             const page = Math.max(root.stepSize, body.height - root.stepSize);
+            if (questions.paged && (event.key === Qt.Key_Left || event.key === Qt.Key_Right)) {
+                questions.move(event.key === Qt.Key_Left ? -1 : 1);
+                event.accepted = true;
+                return;
+            }
+            if (root.form && questions.supported && [Qt.Key_Tab,Qt.Key_Backtab,Qt.Key_Up,Qt.Key_Down].includes(event.key)) {
+                const focused = questions.stops().find(item => item.activeFocus) || body;
+                root.step(focused, event.key === Qt.Key_Tab || event.key === Qt.Key_Down ? 1 : -1);
+                event.accepted = true;
+                return;
+            }
             if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)
                 root.step(body, event.key === Qt.Key_Tab ? 1 : -1);
             else if (event.key === Qt.Key_Down)
@@ -383,12 +408,30 @@ PanelSurface {
                 tooltipWhenTruncated: false
             }
 
+            QuestionFields {
+                id: questions
+                onMoved: {
+                    body.contentY = 0;
+                    const items = stops();
+                    (items.find(item => item.selected) || items[0] || body).forceActiveFocus();
+                }
+                onReveal: item => {
+                    const y = item.mapToItem(body,0,0).y;
+                    if (y < 0) root.scroll(y);
+                    else if (y + item.height > body.height) root.scroll(y + item.height - body.height);
+                }
+                width: parent.width
+                form: root.form
+                visible: !!root.form
+                enabled: !root.blocked && !Opencode.sendingForms[root.form?.id]
+            }
+
             StyledText {
-                visible: !!(root.form || root.revert)
+                visible: !!((root.form && !questions.supported) || root.revert)
                 width: parent.width
                 role: "body"
                 textFormat: Text.PlainText
-                text: root.form ? "OpenCode is asking a question. Answer it in the OpenCode TUI, or stop this turn."
+                text: root.form ? "This question requires the OpenCode TUI."
                     : root.revert?.reviewFiles ? P.sendBlock(root.session, false)
                     : "An unfinished edit left a revert staged on the server. Sending is blocked, because the next message would delete the messages after it. Clear it to keep the conversation as it is."
                 color: Colors.fgSurface
@@ -447,10 +490,39 @@ PanelSurface {
             }
 
             CardButton {
+                id: back
+                objectName: "backForm"
+                intent: "back"
+                text: "Back"
+                visible: !!root.form && questions.paged && questions.page > 0
+                usable: visible && questions.enabled
+                onTriggered: questions.move(-1)
+            }
+
+            CardButton {
+                id: next
+                objectName: "nextForm"
+                intent: "next"
+                text: questions.page + 1 === questions.pages.length ? "Review" : "Next"
+                visible: !!root.form && questions.paged && !questions.review
+                usable: visible && questions.enabled && questions.canAdvance
+                onTriggered: questions.move(1)
+            }
+
+            CardButton {
+                id: submit
+                objectName: "submitForm"
+                intent: "submit"
+                visible: !!root.form && questions.supported && (!questions.paged || questions.review)
+                usable: visible && root.armed && !!questions.answer && questions.enabled
+            }
+
+            CardButton {
                 id: other
-                intent: root.form ? "stop" : "clear"
+                objectName: "cancelForm"
+                intent: !root.form ? "clear" : questions.supported ? "cancel" : "stop"
                 visible: !!(root.form || (root.revert && !root.revert.reviewFiles))
-                usable: visible && root.armed && !(root.revert && root.session && Opencode.acting[root.session.sessionID])
+                usable: visible && root.armed && (!root.form || questions.enabled) && !(root.revert && root.session && Opencode.acting[root.session.sessionID])
             }
         }
     }

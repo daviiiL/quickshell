@@ -17,7 +17,11 @@ Instantiator {
         && target && target.textFormat === TextEdit.PlainText && target.length > 0 && target.length <= limit
         && target.lineCount > 0 && target.lineCount <= 128
     readonly property string syntaxName: eligible ? nameFor(language) : ""
-    readonly property string schemeName: dark ? "Quickshell Code Dark" : "Quickshell Code Light"
+    readonly property string schemeName: {
+        const custom = dark ? "Quickshell Code Dark" : "Quickshell Code Light";
+        return Repository.theme(custom).name === custom ? custom
+            : Repository.defaultTheme(dark ? Repository.DarkTheme : Repository.LightTheme).name;
+    }
 
     function nameFor(tag: string): string {
         const names = {

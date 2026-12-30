@@ -12,6 +12,9 @@ Item {
     property string name: ""
     property string toolState: "done"
     property bool outlined: false
+    property bool disclosure: false
+    property bool linked: false
+    signal toggled()
     readonly property Item frame: box
 
     readonly property bool running: toolState === "running"
@@ -22,12 +25,15 @@ Item {
 
     Rectangle {
         id: box
-        width: Math.min(root.fixedWidth + Math.ceil(label.implicitWidth), root.width)
+        x: PanelTheme.readingInset(root.width)
+        width: Math.min(root.fixedWidth + Math.ceil(label.implicitWidth), root.width, PanelTheme.proseWidth)
         height: root.implicitHeight
         radius: Theme.ui.radius.sm
-        color: "transparent"
+        color: toggle.enabled && toggle.containsMouse ? Colors.wellOn
+            : !GlobalStates.darkMode ? "transparent" : root.failed ? Qt.alpha(PanelTheme.alert, 0.08)
+            : root.running ? Qt.alpha(PanelTheme.primary, 0.08) : "#121214"
         border.width: Theme.ui.mainBarHairWidth
-        border.color: Colors.hair
+        border.color: toggle.activeFocus ? PanelTheme.primary : GlobalStates.darkMode ? "#2b2b2f" : Colors.hair
 
         MessageOutline {
             visible: root.outlined
@@ -40,9 +46,12 @@ Item {
                 leftMargin: 7
                 verticalCenter: parent.verticalCenter
             }
-            icon: root.running ? "progress_activity" : root.failed ? "close" : "check"
+            textFormat: Text.PlainText
+            icon: root.linked ? "subdirectory_arrow_right" : root.disclosure ? (root.toolState === "expanded" ? "expand_less" : "expand_more")
+                : root.running ? "progress_activity" : root.failed ? "close" : "check"
             iconRole: "sm"
-            fontColor: root.running ? PanelTheme.primary : root.failed ? PanelTheme.alert : PanelTheme.success
+            fontColor: root.disclosure ? Colors.inkDim : root.running ? PanelTheme.primary : root.failed ? PanelTheme.alert
+                : GlobalStates.darkMode ? "#96c9a6" : PanelTheme.success
             rotation: root.running ? spin.angle : 0
         }
 
@@ -69,7 +78,23 @@ Item {
             role: "caption"
             textFormat: Text.PlainText
             text: root.name
-            color: Colors.inkDimmer
+            color: PanelTheme.author
+        }
+
+        MouseArea {
+            id: toggle
+            anchors.fill: parent
+            enabled: root.disclosure || root.linked
+            hoverEnabled: enabled
+            cursorShape: Qt.PointingHandCursor
+            activeFocusOnTab: enabled
+            Accessible.role: Accessible.Button
+            Accessible.name: root.name
+            Accessible.ignored: !enabled
+            Accessible.onPressAction: if (enabled) root.toggled()
+            onClicked: root.toggled()
+            Keys.onReturnPressed: root.toggled()
+            Keys.onSpacePressed: root.toggled()
         }
     }
 }

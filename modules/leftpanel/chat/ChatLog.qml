@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import "../controls"
 import "../rendering"
 import "../PanelState.js" as State
 import qs.common
@@ -14,14 +15,69 @@ ListView {
 
     property var session: null
     property var modelInfo: ({})
+    property var agents: []
+    property var expandedGroups: ({})
 
     readonly property var messages: visibleRows()
     function visibleRows(): var {
         const rows = session?.messages || [];
-        return rows.some(row => row.inbox) ? rows.filter(row => !row.inbox) : rows;
+        const hidden = (row, i) => {
+            if (row.inbox) return true;
+            const prev = rows[i - 1];
+            if (!prev || row.streaming || prev.streaming || !row.text || prev.text !== row.text
+                    || row.role !== "assistant" || prev.role !== "assistant") return false;
+            const id = P.targetID(row.id);
+            return !!id && id === P.targetID(prev.id);
+        };
+        let result = null;
+        for (let i = 0; i < rows.length; ++i) {
+            const row = rows[i];
+            if (hidden(row, i)) {
+                if (!result) result = rows.slice(0,i);
+                continue;
+            }
+            if (row.tool?.state === "done" && row.role === "tool") {
+                let end = i + 1;
+                while (end < rows.length && rows[end].tool?.state === "done" && rows[end].role === "tool") ++end;
+                if (end - i >= 5) {
+                    if (!result) result = rows.slice(0,i);
+                    const id = "group:" + P.transcriptKey(row);
+                    const open = !!expandedGroups[id];
+                    result.push({id,role:"group",text:open ? "Hide earlier calls" : (end-i-2) + " earlier calls",
+                        tool:{state:open ? "expanded" : "collapsed"}});
+                    if (!open) i = end - 2;
+                }
+                if (result) for (let j = i; j < end; ++j) result.push(rows[j]);
+                i = end - 1;
+            } else if (result) result.push(row);
+        }
+        return result || rows;
+    }
+
+    function toggleGroup(id: string, index: int): void {
+        const item = itemAtIndex(index);
+        if (!item || item.mid !== id || item.role !== "group") return;
+        glide.stop();
+        const next = Object.assign({}, expandedGroups);
+        if (next[id]) delete next[id];
+        else next[id] = true;
+        const pinEnd = follow || atYEnd;
+        if (!pinEnd) pageAnchor = { mid:id, index, offset:item.y - contentY };
+        expandedGroups = next;
+        sync();
+        forceLayout();
+        if (pinEnd || atYEnd) {
+            resume();
+            toEnd();
+            return;
+        }
+        restoreAnchor();
+        returnToBounds();
     }
     readonly property int sessionKey: session ? session.key : 0
     readonly property bool shown: visible && Opencode.panelVisible
+    readonly property var pendingRows: shown && Opencode.online && sessionKey === Opencode.activeSession?.key
+        ? Opencode.queuedMessages.concat(Opencode.waitingMessages) : []
     property bool follow: true
     property bool pinning: false
     property real lastY: 0
@@ -30,10 +86,12 @@ ListView {
     property var syncedRevision: null
     property int syncedKey: 0
     property var pageAnchor: null
+    readonly property var positions: new Map()
     property var earlierDemand: null
     property string menuID: ""
 
     signal typed(string text)
+    signal childRequested(string id)
     signal menuRequested(Item item, string id, bool keyboard)
 
     function menuKey(event: var): bool {
@@ -48,15 +106,28 @@ ListView {
         }
     }
 
+    function messageText(m: var): string {
+        let text = m.text || "";
+        const tags = m.fileTags;
+        for (let i = (tags?.length || 0) - 1; i >= 0; --i) {
+            const tag = tags[i];
+            if (tag.end !== text.length || tag.token !== tag.label || text.slice(tag.start) !== tag.label) break;
+            text = text.slice(0,tag.start).replace(/ $/, "");
+        }
+        return text;
+    }
+
     function entry(m: var): var {
         return {
             mid: P.transcriptKey(m) || "",
             role: m.role,
-            text: m.text || "",
+            text: messageText(m),
+            fileTags: m.fileTags ? JSON.stringify(m.fileTags) : "",
             streaming: !!m.streaming,
             appendGeneration: P.appendGeneration(root.session, m),
             author: m.model || "",
-            toolName: m.tool ? m.tool.summary || m.tool.name : "",
+            toolName: m.tool?.summary || m.tool?.name || "",
+            childID: m.tool?.childID || "",
             toolState: m.tool ? m.tool.state : ""
         };
     }
@@ -73,6 +144,14 @@ ListView {
         if (earlierDemand)
             earlierDemand.cancelled = true;
         earlierDemand = null;
+    }
+
+    function rememberPosition(): void {
+        positions.delete(sessionKey);
+        if (follow) return;
+        saveAnchor(0);
+        if (pageAnchor) positions.set(sessionKey,pageAnchor);
+        if (positions.size > 3) positions.delete(positions.keys().next().value);
     }
 
     function saveAnchor(added: int): void {
@@ -106,6 +185,7 @@ ListView {
 
     function display(): void {
         if (!shown) {
+            glide.stop();
             cancelDemand();
             if (!follow && model)
                 saveAnchor(0);
@@ -117,7 +197,10 @@ ListView {
         }
         sync();
         model = entries;
-        positionAnchor();
+        if (follow && entries.count)
+            positionViewAtEnd();
+        else
+            positionAnchor();
         settle();
     }
 
@@ -136,8 +219,10 @@ ListView {
             const first = P.transcriptKey(before[0]);
             shift = Math.max(0, list.findIndex(m => P.transcriptKey(m) === first));
         }
-        if (shift && !follow)
+        if (shift && !follow) {
+            glide.stop();
             saveAnchor(shift);
+        }
         const a = pageAnchor;
         const row = a && list[a.index];
         const retained = row && (row === before[a.index - shift] || P.transcriptKey(row) === a.mid);
@@ -188,6 +273,7 @@ ListView {
     }
 
     function resume(): void {
+        glide.stop();
         cancelDemand();
         pageAnchor = null;
         root.follow = true;
@@ -201,12 +287,16 @@ ListView {
     }
 
     function toEnd(): void {
-        if (!shown || !model || !Follow.mayPin(root.follow, root.moving || root.dragging))
+        if (!shown || !model || !Follow.mayPin(root.follow, root.moving || root.dragging || glide.running))
             return;
         root.pinning = true;
         root.forceLayout();
-        if (shown && model)
-            root.positionViewAtEnd();
+        if (shown && model) {
+            if (!count && pendingRows.length)
+                contentY = originY + contentHeight - height;
+            else
+                root.positionViewAtEnd();
+        }
         root.resetMotion();
         root.pinning = false;
     }
@@ -236,7 +326,22 @@ ListView {
     }
 
     onSessionChanged: sync()
-    onSessionKeyChanged: resume()
+    onSessionKeyChanged: {
+        expandedGroups = {};
+        resume();
+        sync();
+        const saved = positions.get(sessionKey);
+        if (saved) {
+            positions.delete(sessionKey);
+            const index = synced.findIndex(m => P.transcriptKey(m) === saved.mid);
+            if (index >= 0) {
+                follow = false;
+                pageAnchor = Object.assign({},saved,{index});
+                positionAnchor();
+                settle();
+            }
+        }
+    }
     Component.onCompleted: display()
     Component.onDestruction: cancelDemand()
 
@@ -246,8 +351,19 @@ ListView {
         id: entries
     }
     boundsBehavior: Flickable.StopAtBounds
-    leftMargin: 16
-    rightMargin: 16
+    property bool aligning: false
+    function alignHistory(): void {
+        if (aligning) {
+            Qt.callLater(root.alignHistory);
+            return;
+        }
+        aligning = true;
+        topMargin = shown && (count || pendingRows.length) && contentHeight >= 0
+            ? Math.max(0, height - contentHeight) : 0;
+        aligning = false;
+    }
+    leftMargin: width > PanelTheme.compactWidth ? 24 : 16
+    rightMargin: leftMargin
     cacheBuffer: 2000
     header: StyledText {
         id: earlierLabel
@@ -262,12 +378,82 @@ ListView {
         tooltipWhenTruncated: false
     }
     footer: Item {
-        height: 10
+        id: tail
+        width: root.width - root.leftMargin - root.rightMargin
+        height: queue.y + (root.pendingRows.length ? queue.implicitHeight : 0) + 16
+        readonly property bool active: root.shown && !!Opencode.online
+
+        Row {
+            id: thinking
+            visible: tail.active && (Opencode.reasoning || root.session?.status === "thinking") && !root.session.permission && !root.session.form
+            x: PanelTheme.readingInset(parent.width)
+            y: root.count ? root.spacing : 0
+            height: 24
+
+            Row {
+                id: thinkingLabel
+                objectName: "thinkingTag"
+                anchors.verticalCenter: parent.verticalCenter
+                readonly property string text: "Thinking"
+                readonly property bool animating: thinking.visible && !!Opencode.reasoning
+                property int highlight: 0
+                onAnimatingChanged: highlight = 0
+                Timer {
+                    running: thinkingLabel.animating
+                    interval: 190
+                    repeat: true
+                    onTriggered: thinkingLabel.highlight = (thinkingLabel.highlight + 1) % thinkingLabel.text.length
+                }
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+                Repeater {
+                    model: thinkingLabel.text.length
+                    StyledText {
+                        required property int index
+                        textFormat: Text.PlainText
+                        text: thinkingLabel.text[index]
+                        Accessible.ignored: true
+                        role: "bodyStrong"
+                        readonly property bool lit: thinkingLabel.animating && thinkingLabel.highlight === index
+                        color: GlobalStates.darkMode ? (lit ? "white" : "#a4a3ab")
+                            : lit ? Colors.fgSurface : Colors.inkDimmer
+                    }
+                }
+            }
+        }
+
+        Column {
+            id: queue
+            width: tail.width
+            spacing: root.spacing
+            y: (thinking.visible ? thinking.y + thinking.height : 0) + (root.pendingRows.length ? spacing : 0)
+
+            Repeater {
+                model: root.pendingRows.length
+                delegate: MessageBubble {
+                    required property int index
+                    readonly property var message: root.pendingRows[index]
+                    objectName: "pendingMessage-" + index
+                    width: queue.width
+                    role: "user"
+                    deliveryStatus: message?.inbox ? "Queued" : "Waiting for sync"
+                    text: message ? root.messageText(message) : ""
+                    fileTags: message?.fileTags || []
+                    onTyped: text => root.typed(text)
+                }
+            }
+        }
     }
 
-    onContentHeightChanged: settle()
-    onHeightChanged: settle()
-    onShownChanged: display()
+    onContentHeightChanged: {
+        alignHistory();
+        settle();
+    }
+    onTopMarginChanged: settle()
+    onHeightChanged: { alignHistory(); settle(); }
+    onShownChanged: { display(); alignHistory(); }
+    onCountChanged: alignHistory()
+    onPendingRowsChanged: alignHistory()
     onAtYBeginningChanged: {
         if (!atYBeginning)
             cancelDemand();
@@ -281,7 +467,10 @@ ListView {
         } else if (shown && atYBeginning)
             Qt.callLater(root.requestEarlier);
     }
-    onMovementStarted: pageAnchor = null
+    onMovementStarted: {
+        glide.stop();
+        pageAnchor = null;
+    }
     onFlickStarted: {
         if (motion.fromDrag && flickingVertically)
             motion.flickVelocity = verticalVelocity;
@@ -294,7 +483,7 @@ ListView {
 
     function trackPosition(): void {
         const rise = lastY - contentY;
-        const userMoving = dragging || (motion.fromDrag ? flickingVertically : moving);
+        const userMoving = glide.running || dragging || (motion.fromDrag ? flickingVertically : moving);
         lastY = contentY;
         follow = Follow.afterStep(follow, {
             user: !pinning && userMoving,
@@ -306,12 +495,50 @@ ListView {
         }, motion);
     }
 
+    NumberAnimation {
+        id: glide
+        target: root
+        property: "contentY"
+        duration: 130
+        property real boost: 1
+        onFinished: {
+            if (root.motion.direction < 0 && root.atYEnd)
+                root.follow = true;
+            root.settle();
+        }
+    }
+
     WheelHandler {
         parent: root
         target: null
-        blocking: false
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        onWheel: event => root.input(event.pixelDelta.y || event.angleDelta.y, false)
+        onWheel: event => {
+            const notch = event.angleDelta.y !== 0 && event.angleDelta.y % 120 === 0
+                && event.pixelDelta.y * 8 === event.angleDelta.y;
+            if (event.device.type === PointerDevice.TouchPad && !notch && (event.phase !== Qt.NoScrollPhase || event.pixelDelta.y)) {
+                glide.stop();
+                root.input(event.pixelDelta.y || event.angleDelta.y, false);
+                event.accepted = false;
+                return;
+            }
+            const delta = event.angleDelta.y || event.pixelDelta.y * 2;
+            if (!delta) {
+                event.accepted = false;
+                return;
+            }
+            event.accepted = true;
+            root.cancelFlick();
+            const distance = (delta / 120) * (event.inverted ? -64 : 64);
+            const continuing = glide.running && (glide.to - root.contentY) * distance > 0;
+            const start = continuing ? glide.to : root.contentY;
+            glide.stop();
+            glide.boost = continuing ? Math.min(3, glide.boost + 0.25) : 1;
+            glide.easing.type = continuing ? Easing.OutQuad : Easing.InOutQuad;
+            root.input(-distance, false);
+            glide.to = Math.max(root.originY - root.topMargin, Math.min(start + distance * glide.boost, root.originY + root.contentHeight - root.height));
+            if (glide.to !== root.contentY)
+                glide.start();
+        }
     }
 
     PointHandler {
@@ -333,20 +560,23 @@ ListView {
     delegate: Loader {
         id: row
 
+        required property int index
         required property string mid
+        required property string fileTags
         required property string role
         required property string text
         required property bool streaming
         required property string appendGeneration
         required property string author
         required property string toolName
+        required property string childID
         required property string toolState
 
         width: ListView.view.width - root.leftMargin - root.rightMargin
-        sourceComponent: role === "tool" ? chip : role === "note" ? note : bubble
+        sourceComponent: role === "tool" || role === "group" ? chip : role === "note" ? note : bubble
 
         function openMenu(): bool {
-            if (!item || role === "note" || streaming || !mid)
+            if (!item || role === "note" || role === "group" || streaming || !mid)
                 return false;
             root.menuRequested(item.frame, mid, true);
             return true;
@@ -362,7 +592,7 @@ ListView {
         MouseArea {
             readonly property Item frame: row.item ? row.item.frame ?? null : null
 
-            visible: !!frame
+            visible: !!frame && row.role !== "group"
             x: frame ? frame.x : 0
             y: frame ? frame.y : 0
             z: 1
@@ -377,6 +607,7 @@ ListView {
 
             MessageBubble {
                 role: row.role
+                fileTags: row.fileTags ? JSON.parse(row.fileTags) : []
                 text: row.text
                 streaming: row.streaming
                 appendGeneration: row.appendGeneration
@@ -392,6 +623,12 @@ ListView {
             ToolChip {
                 name: row.toolName || row.text
                 toolState: row.toolState
+                disclosure: row.role === "group"
+                linked: !!row.childID && root.agents.some(a => a.id === row.childID)
+                onToggled: {
+                    if (row.childID) root.childRequested(row.childID);
+                    else root.toggleGroup(row.mid, row.index);
+                }
                 outlined: row.mid !== "" && row.mid === root.menuID
             }
         }
@@ -400,10 +637,11 @@ ListView {
             id: note
 
             StyledText {
+                readonly property var switchedModel: row.text.startsWith("model: ") ? P.parseModelRef(row.text.slice(7)) : null
                 role: "caption"
-                caps: true
+                caps: !switchedModel
                 horizontalAlignment: Text.AlignHCenter
-                text: row.text
+                text: switchedModel ? "Switched model to " + State.modelLabel(root.modelInfo, switchedModel, false) : row.text
                 textFormat: Text.PlainText
                 color: Colors.inkDimmer
             }
@@ -412,7 +650,7 @@ ListView {
 
     StyledText {
         anchors.centerIn: parent
-        visible: root.shown && root.count === 0
+        visible: root.shown && root.count === 0 && !root.pendingRows.length
         width: parent.width - 64
         role: "body"
         horizontalAlignment: Text.AlignHCenter

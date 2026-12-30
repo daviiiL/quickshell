@@ -22,8 +22,10 @@ Rectangle {
     property color accent: PanelTheme.accent(theme)
     property color surface: layoutPreset === PanelTheme.Composer ? Colors.well : "transparent"
     property color selectedSurface: layoutPreset === PanelTheme.Inline ? "transparent"
-        : layoutPreset === PanelTheme.Menu || layoutPreset === PanelTheme.Rail ? Colors.well : Colors.wellOn
+        : layoutPreset === PanelTheme.Rail ? PanelTheme.selectedRail
+        : layoutPreset === PanelTheme.Menu ? Colors.well : Colors.wellOn
     readonly property bool available: enabled && usable && !loading
+    activeFocusOnTab: available || activeFocus
     readonly property bool hovered: area.containsMouse && available
     readonly property bool down: available && ((area.pressed && area.containsMouse && !!pressedFor) || keyDown !== 0)
     readonly property string visualState: !enabled || !usable ? "disabled" : loading ? "loading"

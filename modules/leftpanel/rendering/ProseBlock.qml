@@ -13,6 +13,7 @@ TextEdit {
 
     required property var block
     property string role: "body"
+    property bool expanded: false
     property int wrap: TextEdit.Wrap
     property bool ready: false
     readonly property bool canRender: ready && !!style && (wrap === TextEdit.NoWrap || width > 0)
@@ -30,18 +31,22 @@ TextEdit {
 
     function readStyle(): var {
         const tone = root.tones.split(" ");
+        const reading = expanded ? PanelTheme.expandedReading : PanelTheme.reading;
         return {
             link: tone[0],
             codeBg: tone[1],
-            hair: tone[2],
+            selectedInk: tone[2],
             quote: tone[3],
             ink: tone[4],
+            prose: GlobalStates.darkMode ? PanelTheme.prose : tone[4],
             hoverLinks: true,
+            reading: !block.cell,
             mono: Theme.font.family.mono,
-            body: root.roleMetrics,
-            headings: [Theme.font.roles.title, Theme.font.roles.heading, Theme.font.roles.bodyStrong],
-            strongWeight: Theme.font.roles.bodyStrong.weight,
-            gap: 8,
+            body: block.cell ? reading.cell : block.kind === "plain" ? roleMetrics : reading.body,
+            headings: reading.headings,
+            strongWeight: reading.strongWeight,
+            listHeight: reading.listHeight,
+            gap: reading.gap,
             listOutdent: 18
         };
     }
@@ -71,7 +76,7 @@ TextEdit {
     }
 
     function readTones(): string {
-        return [Colors.primary, Colors.well, Colors.hairHot, Colors.inkDim, Colors.fgSurface].join(" ");
+        return [Colors.primary, Colors.surfaceContainerHigh, Colors.fgPrimary, Colors.inkDim, Colors.fgSurface].join(" ");
     }
 
     function retone(): void {
@@ -98,7 +103,7 @@ TextEdit {
     Connections {
         target: root.visible ? Colors : null
         function onPrimaryChanged(): void { Qt.callLater(root.retone); }
-        function onWellChanged(): void { Qt.callLater(root.retone); }
+        function onSurfaceContainerHighChanged(): void { Qt.callLater(root.retone); }
         function onHairHotChanged(): void { Qt.callLater(root.retone); }
         function onInkDimChanged(): void { Qt.callLater(root.retone); }
         function onFgSurfaceChanged(): void { Qt.callLater(root.retone); }
@@ -113,16 +118,16 @@ TextEdit {
     Binding on font {
         when: root.visible
         restoreMode: Binding.RestoreNone
-        value: Theme.font.fonts[root.role] ?? Theme.font.fonts.body
+        value: root.expanded ? Theme.font.readingBody : Theme.font.fonts[root.role] ?? Theme.font.fonts.body
     }
     textFormat: TextEdit.RichText
     text: root.canRender ? Markdown.renderPart(root.block, root.style) : ""
     height: rule ? Theme.ui.mainBarHairWidth : implicitHeight
     clip: rule
-    color: !style ? "transparent" : role === "body" && block.kind !== "plain" ? style.quote
+    color: !style ? "transparent" : expanded ? style.prose
         : roleMetrics.color === "fgSurface" ? style.ink : Colors[roleMetrics.color]
-    selectionColor: style?.hair ?? "transparent"
-    selectedTextColor: style?.ink ?? "transparent"
+    selectionColor: style?.link ?? "transparent"
+    selectedTextColor: style?.selectedInk ?? "transparent"
     wrapMode: width > 0 ? wrap : TextEdit.NoWrap
     readOnly: true
     selectByMouse: true
@@ -141,7 +146,7 @@ TextEdit {
     Rectangle {
         id: quote
         visible: false
-        width: 2
+        width: 3
         height: parent.height
         radius: 1
         color: visible ? Colors.primary : "transparent"

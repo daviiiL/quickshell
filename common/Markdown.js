@@ -229,6 +229,10 @@ function columnDocuments(block) {
         heights[c.row] = Math.max(heights[c.row] || 1, lines.length);
     }
     if (!rows.length) return columns;
+    const breaks = [];
+    for (let i = 1, line = 0; i < heights.length - 1; ++i)
+        breaks.push(line += heights[i]);
+    Object.defineProperty(columns, "breaks", { value: breaks });
     for (let group = 0; group < Math.min(2, rows.length); ++group) {
         for (let col = 0; col < rows[0].length; ++col) {
             const lines = [];
@@ -255,7 +259,7 @@ function tableColumns(block, style) {
 
 function tableView(block, style) {
     const columns = tableColumns(block, style);
-    return columns.length ? Object.assign({}, block, { columns: columns })
+    return columns.length ? Object.assign({}, block, { columns: columns, breaks: columns.breaks })
         : part("literal", block.source, false, block.start, null, TABLE_LABEL);
 }
 
@@ -320,7 +324,8 @@ function closeBlock(s) {
     const p = part(table ? "table" : "prose", text, false, s.start, s.refs);
     if (table) p.source = s.raw.slice(s.start, s.end);
     if (text.indexOf("][") >= 0) s.candidates.push(p);
-    p.paragraph = s.kind === "prose" && !heading(text.split("\n", 1)[0]) && !isRule(text);
+    p.heading = s.kind === "prose" && !!heading(text.split("\n", 1)[0]);
+    p.paragraph = s.kind === "prose" && !p.heading && !isRule(text);
     if (!table && !p.paragraph) p.sourceEnd = s.end;
     p.lineCount = s.lines.length;
     commit(s, p);
@@ -1064,7 +1069,7 @@ function span(text, from, endOfSpan, S, ctx, depth, bare) {
         if (bare) return label;
         spend(ctx, url.length);
         if (ctx.preview || i < pendingUntil) return label;
-        return '<a href="' + escapeHtml(url) + '" style="color:' + ctx.link + ';text-decoration:' + ctx.decoration + '">' + label + "</a>";
+        return '<a href="' + escapeHtml(url) + '" style="color:' + ctx.link + ';text-decoration:' + ctx.decoration + (ctx.reading ? ";font-weight:500" : "") + '">' + label + "</a>";
     }
     function link(target, labelFrom, labelTo, next) {
         const label = labelTo > labelFrom ? span(text, labelFrom, labelTo, S, ctx, depth + 1, true) : escapeHtml(target);
@@ -1101,7 +1106,7 @@ function span(text, from, endOfSpan, S, ctx, depth, bare) {
                 if (!ctx.cell) body = expandTabs(body);
                 if (body.length > 2 && body.charAt(0) === " " && body.charAt(body.length - 1) === " ") body = body.slice(1, -1);
                 flush();
-                toks.push('<span style="font-family:\'' + ctx.mono + "';background-color:" + ctx.codeBg + '">' + escapeHtml(body) + "</span>");
+                toks.push('<span style="font-family:\'' + ctx.mono + "';background-color:" + ctx.codeBg + (ctx.reading ? ";color:" + ctx.link : "") + '">' + escapeHtml(body) + "</span>");
                 i = close + size;
             } else {
                 buf += text.slice(i, end);
@@ -1343,7 +1348,7 @@ function listHtml(lines, start, ctx, depth) {
         } else if (m && m[1].length >= indent - 1 && (deep || m[1].length <= indent + 1)) {
             if ((m[2].length > 1) !== !!number) break;
             if (open) out += "</li>";
-            out += '<li style="line-height:' + ctx.lineHeight + 'px">' + inline(m[3] || "", ctx, i);
+            out += '<li style="line-height:' + (ctx.listHeight || ctx.lineHeight) + 'px">' + inline(m[3] || "", ctx, i);
             open = true;
             i++;
         } else if (m || (/^ */.exec(line)[0].length <= indent && (heading(line) || rx().quote.test(line) || isRule(line)))) {
@@ -1374,6 +1379,7 @@ function context(s, opts, length, links) {
     const ctx = {
         link: css(s.link) || "#0000ff", codeBg: css(s.codeBg) || "transparent", mono: css(s.mono) || "monospace",
         decoration: opts.cell || s.hoverLinks ? "none" : "underline",
+        reading: !!s.reading, listHeight: +s.listHeight,
         foreground: foreground, strong: weight + foreground + '">', linkStrong: weight + '">',
         hair: css(s.hair) || "#808080", quote: css(s.quote) || "#808080", lineHeight: +(s.body || {}).lineHeight || 20, gap: +s.gap || 0,
         listOutdent: +s.listOutdent || 0, headings: s.headings || [], refs: {}, first: true,

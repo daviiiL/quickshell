@@ -22,11 +22,6 @@ function statusLabel(name, retry, waiting, syncing, status) {
     return status === "idle" ? "online" : status;
 }
 
-function queueLabel(waiting, queued) {
-    const first = waiting ? waiting + " waiting for sync" : "";
-    return queued ? first + (first ? " · " : "") + queued + " queued" : first;
-}
-
 function modelIndex(groups) {
     const index = Object.create(null);
     for (const group of groups)

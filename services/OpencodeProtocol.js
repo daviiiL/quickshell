@@ -1,4 +1,5 @@
 var EVENT_TYPES = [
+    "experimental.job.updated",
     "session.created",
     "session.deleted",
     "session.renamed",
@@ -13,6 +14,8 @@ var EVENT_TYPES = [
     "session.execution.interrupted",
     "session.step.failed",
     "session.reasoning.started",
+    "session.reasoning.delta",
+    "session.reasoning.ended",
     "session.text.started",
     "session.text.delta",
     "session.text.ended",
@@ -94,6 +97,41 @@ function newSession(directory, modelRefString) {
         unseen: false,
         doneAt: 0,
     };
+}
+
+function isSessionID(id) {
+    return typeof id === "string" && id.startsWith("ses_") && id.length > 4;
+}
+
+function rootSession(id, parents) {
+    const seen = new Set();
+    while (parents[id] && !seen.has(id)) {
+        seen.add(id);
+        id = parents[id];
+    }
+    return id;
+}
+
+function activeAgents(current, parents, running, jobs, names) {
+    if (!current) return [];
+    const root = rootSession(current, parents);
+    const active = new Set(running);
+    for (const job of jobs) {
+        const seen = new Set();
+        let id = job.kind === "subagent" ? job.childSessionID : job.sessionID;
+        while (isSessionID(id) && !seen.has(id)) {
+            seen.add(id);
+            active.add(id);
+            id = parents[id];
+        }
+    }
+    const result = [];
+    for (const id of active) {
+        if (id === root || id === current || rootSession(id,parents) !== root) continue;
+        const info = names[id];
+        result.push({id, title:info?.title || info?.agent || id, agent:info?.agent || ""});
+    }
+    return result;
 }
 
 function eventSessionID(event) {
@@ -1080,6 +1118,8 @@ function withTool(messages, data, make, change, priorAssistant) {
 function toolFinished(messages, data, state) {
     return withTool(messages, data, null, function (m) {
         m.tool = Object.assign({ name: m.text, summary: m.text }, m.tool, { state: state });
+        if (m.tool.name === "subagent" && isSessionID(data.metadata?.sessionID))
+            m.tool.childID = data.metadata.sessionID;
         if (m.messageID) Object.defineProperty(m, "completedStep", { value: true });
         return m;
     });
@@ -1107,7 +1147,8 @@ function toolSummary(name, input) {
     const tool = typeof name === "string" ? firstLine(name) : "";
     let arg = "";
     if (isObject(input)) {
-        ["filePath", "command", "pattern", "query", "url", "path"].some(function (key) {
+        const keys = tool === "skill" ? ["id", "name"] : tool === "subagent" ? ["description"] : ["filePath", "command", "pattern", "query", "url", "path"];
+        keys.some(function (key) {
             if (typeof input[key] !== "string") return false;
             arg = firstLine(input[key]);
             if (key === "filePath" || key === "path") {
@@ -1577,7 +1618,7 @@ function reduceEvent(session, event, now, metadataOnly, snapshot, parts, inboxPa
         next.revert = null;
         break;
     case "form.created":
-        next.form = { id: data.form.id, sessionID: origin, title: data.form.title || "" };
+        next.form = formInfo(data.form, origin);
         break;
     case "form.replied":
     case "form.cancelled":
@@ -2323,6 +2364,7 @@ function fromHistory(apiMessages, include, page) {
         if (msg.type === "user") {
             const m = { id: msg.id, role: "user", text: msg.text || "", streaming: false };
             if (attachmentCount(msg)) m.attachments = attachmentCount(msg);
+            if (Array.isArray(msg.files) && msg.files.length) m.fileTags = fileTags(msg.files);
             out.push(m);
         } else if (msg.type === "compaction" && msg.status === "completed") {
             out.push({ id: msg.id, role: "note", text: "compacted", streaming: false });
@@ -2340,12 +2382,13 @@ function fromHistory(apiMessages, include, page) {
                     const row = { id: msg.id + ":" + texts++, role: "assistant", text: typeof text === "string" ? text : "", streaming: false, model: model };
                     out.push(bindAnswer(row, typeof text === "string" && starter, true, run));
                 } else if (part.type === "tool") {
+                    const child = part.name === "subagent" && part.state?.metadata?.sessionID;
                     out.push({
                         id: part.id, role: "tool", text: part.name || "", streaming: false, messageID: msg.id,
-                        tool: {
+                        tool: Object.assign(isSessionID(child) ? { childID: child } : {}, {
                             name: part.name || "", state: toolState(part),
                             summary: toolSummary(part.name || "", isObject(part.state) ? part.state.input : null),
-                        },
+                        }),
                     });
                 }
             });
@@ -3182,6 +3225,19 @@ function recordRecovery(attempt, messages, event, part, ended) {
         attempt.changes.set(JSON.stringify([type, data.assistantMessageID, data.id]), event);
 }
 
+function inboxMessage(id, payload, prior) {
+    const row = { id, text: payload?.text ?? prior.text, role: "user", streaming: false };
+    const files = payload?.files;
+    if (Array.isArray(files) && files.length) {
+        row.attachments = files.length;
+        row.fileTags = fileTags(files);
+    } else if (prior?.fileTags?.length) {
+        row.attachments = prior.attachments;
+        row.fileTags = prior.fileTags;
+    }
+    return row;
+}
+
 function recoverTranscript(session, page, attempt) {
     const { inbox, changes, started: part } = attempt;
     const base = Object.assign({}, session);
@@ -3210,9 +3266,10 @@ function recoverTranscript(session, page, attempt) {
             }
             if (covered) continue;
             delete result.actionTurn;
-            const text = inbox.get(id)?.payload.text ?? session.messages.find(row => row.role === "user" && row.id === id)?.text;
-            if (typeof text === "string")
-                result.messages = result.messages.concat({ id, text, role: "user", streaming: false });
+            const payload = inbox.get(id)?.payload;
+            const prior = !payload && session.messages.find(m => m.role === "user" && m.id === id);
+            if (payload || prior)
+                result.messages = result.messages.concat(inboxMessage(id, payload, prior));
             continue;
         }
         if (event.type.startsWith("session.tool.")) {
@@ -3241,8 +3298,11 @@ function recoverTranscript(session, page, attempt) {
     }
     const queued = [];
     for (const item of inbox.values()) {
-        if (!known.has(item.id) && !changes.has(item.id))
-            queued.push({ id: item.id, text: item.payload.text, role: "user", streaming: false, inbox: true });
+        if (!known.has(item.id) && !changes.has(item.id)) {
+            const row = inboxMessage(item.id, item.payload);
+            row.inbox = true;
+            queued.push(row);
+        }
     }
     if (queued.length) {
         result.queuedAfter = promptPredecessor(result.messages, result.messages.length);
@@ -3937,6 +3997,24 @@ function conflictsWithRead(load, selected, seen) {
         if (id === target && !matchesSelection(selected, record, load.prefix[replyStart(load.prefix, i)])) return true;
     }
     return false;
+}
+
+function fileTags(files) {
+    let image = 0, file = 0;
+    return files.map(f => {
+        const name = typeof f?.name === "string" ? f.name : "";
+        const picture = f?.mime ? /^image\//.test(f.mime) : /^data:image\//i.test(f?.uri)
+            || /\.(png|jpe?g|gif|webp|bmp|avif|svg|tiff?|heic)$/i.test(name);
+        const label = picture ? "[Image " + (++image) + "]" : "[File " + (++file) + "]";
+        const m = f?.mention;
+        return {name, label, start:m?.start, end:m?.end, token:m?.text};
+    });
+}
+
+function formInfo(form, origin) {
+    const info = { id: form.id, sessionID: origin, title: form.title || "" };
+    if (Array.isArray(form.fields)) info.fields = form.fields;
+    return info;
 }
 
 function attachmentCount(msg) {

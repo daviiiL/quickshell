@@ -38,6 +38,16 @@ function metrics(role, rem) {
     };
 }
 
+function reading(rem, wide) {
+    const heading = (px, height) => ({ px: scale(px, rem), lineHeight: scale(height, rem), weight: 650 });
+    return {
+        headings: [heading(22, 30), heading(18, 26), heading(16, 24)],
+        strongWeight: 650, gap: scale(wide ? 18 : 11, rem), sectionGap: scale(wide ? 24 : 18, rem),
+        body: { px: scale(wide ? 15 : 14, rem), lineHeight: scale(wide ? 25 : 23, rem) }, listHeight: scale(wide ? 28 : 26, rem),
+        cell: { lineHeight: scale(28, rem) }
+    };
+}
+
 function iconPx(role, rem) {
     var base = ICON_ROLES[role];
     if (base === undefined)

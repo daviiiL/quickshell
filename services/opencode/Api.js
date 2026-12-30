@@ -15,6 +15,10 @@ function directory(path) {
     return sessions + "?directory=" + encodeURIComponent(path) + "&parentID=null&order=desc&limit=20";
 }
 
+function runningJobs(id) {
+    return "/api/experimental/job?sessionID=" + encodeURIComponent(id) + "&descendants=true&status=running";
+}
+
 function sessionPath(id, rest) {
     return sessions + "/" + encodeURIComponent(id) + (rest || "");
 }
@@ -83,12 +87,23 @@ function remove(client, id, done) {
     client.request("DELETE", sessionPath(id), null, done);
 }
 
-function prompt(client, id, messageID, text, done) {
-    client.request("POST", sessionPath(id, "/prompt"), { id: messageID, text }, done);
+function skills(directory) {
+    return "/api/skill" + (directory ? "?location%5Bdirectory%5D=" + encodeURIComponent(directory) : "");
+}
+
+function prompt(client, id, messageID, text, done, skills, files) {
+    const body = { id: messageID, text };
+    if (skills?.length) body.skills = skills;
+    if (files?.length) body.files = files;
+    client.request("POST", sessionPath(id, "/prompt"), body, done);
 }
 
 function interrupt(client, id, done) {
     client.request("POST", sessionPath(id, "/interrupt"), null, done);
+}
+
+function rename(client, id, title, done) {
+    client.request("PATCH", sessionPath(id), { title }, done);
 }
 
 function selectModel(client, id, model, done) {
@@ -105,6 +120,12 @@ function fork(client, id, before, done) {
 
 function permissionPath(id, requestID) {
     return sessionPath(id, "/permission/" + encodeURIComponent(requestID) + "/reply");
+}
+
+function answerForm(client, form, answer, done) {
+    const path = sessionPath(form.sessionID, "/form/" + encodeURIComponent(form.id));
+    if (answer === null) client.request("DELETE", path, null, done);
+    else client.request("POST", path + "/reply", { answer }, done);
 }
 
 function reply(client, id, requestID, decision, done) {
@@ -127,4 +148,4 @@ function revert(client, id, step, messageID, done) {
 if (typeof module !== "undefined")
     module.exports = { info, models, providers, defaultModel, projects, sessions, active, events, directory,
         sessionPath, usage, exportPath, inbox, pending, historyPagePath, actionPage, latest, read, readGroup, create,
-        remove, prompt, interrupt, selectModel, compact, fork, permissionPath, reply, revertStageBody, revert };
+        remove, skills, prompt, interrupt, rename, selectModel, compact, fork, permissionPath, reply, revertStageBody, revert };

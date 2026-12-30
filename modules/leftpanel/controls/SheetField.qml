@@ -32,8 +32,8 @@ PanelSurface {
         clip: true
         font: Theme.font.fonts.body
         color: Colors.fgSurface
-        selectionColor: Colors.hairHot
-        selectedTextColor: Colors.fgSurface
+        selectionColor: Colors.primary
+        selectedTextColor: Colors.fgPrimary
         selectByMouse: true
         onAccepted: root.accepted()
     }

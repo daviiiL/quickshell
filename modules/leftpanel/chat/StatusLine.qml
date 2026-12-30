@@ -14,6 +14,8 @@ Item {
 
     property var session: null
     property var modelInfo: ({})
+    property int agentCount: 0
+    signal showAgents()
 
     readonly property string connection: Opencode.connection
     readonly property string sessionStatus: session ? session.status : ""
@@ -44,33 +46,23 @@ Item {
 
     readonly property color meterColor: context.level === "hot" ? PanelTheme.alert : context.level === "warn" ? PanelTheme.warning : Colors.inkDim
 
-    implicitHeight: Math.max(40, Theme.font.roles.caption.lineHeight + 18)
-
-    Rectangle {
-        anchors.top: parent.top
-        width: parent.width
-        height: Theme.ui.mainBarHairWidth
-        color: Colors.hair
-    }
-    Rectangle {
-        anchors.bottom: parent.bottom
-        width: parent.width
-        height: Theme.ui.mainBarHairWidth
-        color: Colors.hair
-    }
+    implicitHeight: Math.max(28, Theme.font.roles.caption.lineHeight + 10)
 
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: 18
-        anchors.rightMargin: 18
-        spacing: 10
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
+        anchors.bottomMargin: 4
+        spacing: 8
 
-        StatusIndicator {
-            Layout.alignment: Qt.AlignVCenter
-            visible: !root.syncing
-            implicitWidth: 7
-            implicitHeight: 7
-            tone: State.status(root.connection, root.waiting, root.sessionStatus, P.isBusy(root.sessionStatus))
+        PanelLabelButton {
+            objectName: "agentCount"
+            visible: root.agentCount > 0 && !Opencode.canRetryHistory
+            intent: "agents"
+            layoutPreset: PanelTheme.Pager
+            theme: PanelTheme.Primary
+            text: root.agentCount + (root.agentCount === 1 ? " subagent" : " subagents")
+            onTriggered: root.showAgents()
         }
 
         Row {
@@ -104,9 +96,10 @@ Item {
 
         StyledText {
             role: "caption"
+            visible: !root.agentCount || Opencode.canRetryHistory || root.syncing || !Opencode.online
             caps: true
             textFormat: Text.PlainText
-            text: root.label
+            text: Opencode.online && !Opencode.canRetryHistory && !root.syncing ? root.connection : root.label
             color: Colors.inkDim
             PanelButton {
                 anchors.fill: parent
