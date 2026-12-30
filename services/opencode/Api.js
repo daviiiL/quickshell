@@ -98,6 +98,10 @@ function prompt(client, id, messageID, text, done, skills, files) {
     client.request("POST", sessionPath(id, "/prompt"), body, done);
 }
 
+function shell(client, id, command, done) {
+    client.request("POST", sessionPath(id, "/shell"), { command }, done);
+}
+
 function interrupt(client, id, done) {
     client.request("POST", sessionPath(id, "/interrupt"), null, done);
 }

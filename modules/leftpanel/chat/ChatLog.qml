@@ -99,7 +99,7 @@ ListView {
     property var earlierDemand: null
     property string menuID: ""
 
-    signal typed(string text)
+    signal typed(var event)
     signal childRequested(string id)
     signal menuRequested(Item item, string id, bool keyboard)
 
@@ -466,7 +466,7 @@ ListView {
                     deliveryStatus: message?.inbox ? "Queued" : "Waiting for sync"
                     text: message ? root.messageText(message) : ""
                     fileTags: message?.fileTags || []
-                    onTyped: text => root.typed(text)
+                    onTyped: event => root.typed(event)
                 }
             }
         }
@@ -649,7 +649,7 @@ ListView {
                 appendGeneration: row.appendGeneration
                 author: State.modelLabel(root.modelInfo, P.parseModelRef(row.author), false)
                 outlined: row.mid !== "" && row.mid === root.menuID
-                onTyped: text => root.typed(text)
+                onTyped: event => root.typed(event)
             }
         }
 

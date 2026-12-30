@@ -22,7 +22,7 @@ Item {
     property alias scroll: flick.contentX
 
     signal linkActivated(string link)
-    signal typed(string text)
+    signal typed(var event)
 
     implicitHeight: flick.height + (wide && flick.ScrollBar.horizontal ? flick.ScrollBar.horizontal.height + 2 : 0)
 
@@ -124,7 +124,7 @@ Item {
                         horizontalAlignment: cell.document.align === "right" ? TextEdit.AlignRight
                             : cell.document.align === "center" ? TextEdit.AlignHCenter : TextEdit.AlignLeft
                         onLinkActivated: link => root.linkActivated(link)
-                        onTyped: text => root.typed(text)
+                        onTyped: event => root.typed(event)
                     }
                 }
             }

@@ -1046,12 +1046,18 @@ Scope {
             cut.hidden?.forEach(id => provisional.set(id, null));
         _streams[sessionID]?.forEach(part => provisional.set(P.serverMessageID(part.row), part));
         let past = false, independent = false, user = "";
+        let removedShells = session.removedShells;
         let survivors = session.messages.filter((row, index) => {
             const id = P.serverMessageID(row);
             if (row.role === "user")
                 user = row.id;
             if (id === messageID)
                 past = true;
+            if (row.role === "shell" && (past || removed[id] || (kept && id && !kept.has(id)))) {
+                if (removedShells === session.removedShells)
+                    removedShells = new Set(removedShells);
+                removedShells.add(row.shellID);
+            }
             if ((past || removed[id]) && raw[id] && confirmed.has(P.historyKey(row)))
                 raw[id].cutRole = row.role;
             if ((past || kept) && (row.role === "user" || row.role === "note") && !removed[id] && !kept?.has(id))
@@ -1101,7 +1107,7 @@ Scope {
         if (partial && !past)
             survivors = survivors.filter(row => row.streaming || (row.role === "user" && row.id?.startsWith("local:")));
         _rememberCut(sessionID, messageID, removed, prefix, parts, hidden);
-        return { messages: survivors, repair: { messageID, prefix, placed: !!kept || past } };
+        return { messages: survivors, removedShells, repair: { messageID, prefix, placed: !!kept || past } };
     }
 
     function _currentOccurrences(sessionID: string, ids: var, records: var, walk: var, changedShells: var): var {

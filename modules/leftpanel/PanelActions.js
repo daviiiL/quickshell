@@ -10,7 +10,7 @@ function forwardTyping(event, receiver) {
     const code = event.text.length ? event.text.charCodeAt(0) : 0;
     if (code < 32 || code === 127 || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)))
         return;
-    receiver.typed(event.text);
+    receiver.typed(event);
     event.accepted = true;
 }
 

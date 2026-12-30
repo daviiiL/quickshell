@@ -861,7 +861,7 @@ Singleton {
                 }
             }
             if (page?.unfinished && !earlier && !raw && !attempt && idle && idle === _idle[sessionID]) {
-                const last = page.messages[page.messages.length - 1];
+                const last = page.messages[P.beforeShells(page.messages) - 1];
                 const final = before.find(row => row.completedStep && row.id === last.id && row.role === "assistant");
                 if (final && final.text.startsWith(last.text) && last.answer?.starter?.id
                         && (final.turnUser || final.answer?.starter?.id) === last.answer.starter.id)
@@ -873,7 +873,8 @@ Singleton {
             const i = _indexOf(sessionID);
             const currentTab = sessions[i];
             const fallback = earlier && gap && !currentTab.messages.length && currentTab.walk?.fallback;
-            const s = actions.acceptPage(sessionID, fallback ? Object.assign({}, currentTab, { messages: fallback }) : currentTab, page, gap, !!earlier);
+            const accepted = actions.acceptPage(sessionID, fallback ? Object.assign({}, currentTab, { messages: fallback }) : currentTab, page, gap, !!earlier);
+            const s = P.resolveShellCut(accepted, page);
             if (page?.cutRange && page.walk && !page.messages.length && !attempt && !_expectsTurn(s))
                 page.walk.fallback = s.confirmed?.rows?.length ? s.confirmed.rows : s.walk?.fallback;
             delete _messageLoads[sessionID];
@@ -1755,15 +1756,16 @@ Singleton {
             return;
         const viewed = s.key === _activeKey;
         const cut = P.isRawID(boundary) ? actions.applyCut(id, boundary, s, change.cut || load?.repair) : null;
+        const shells = P.shellCut(s, cut, _recovery);
         if (!viewed && (!action || s.earlier !== "")) {
             const pending = !s.rewound && s.earlier === "" && _waitingForPrompt(id) && cut?.messages.length === s.messages.length;
-            _patch(id, { rewound: pending ? boundary : true, earlier: undefined, confirmed: [], cutRange: null, walk: null });
+            _patch(id, Object.assign(shells, { rewound: pending ? boundary : true, earlier: undefined, confirmed: [], cutRange: null, walk: null }));
             if (!action)
                 return;
         } else {
             const messages = cut ? cut.messages : [];
             const confirmed = P.truncateRange(s.confirmed, messages, boundary);
-            _patch(id, { messages, confirmed, earlier: s.earlier === "" ? "" : undefined, cutRange: null, walk: null });
+            _patch(id, Object.assign(shells, { messages, confirmed, earlier: s.earlier === "" ? "" : undefined, cutRange: null, walk: null }));
         }
         if (!online || link.generation !== gen || !_owns(id, key) || _messageLoads[id])
             return;
@@ -1938,10 +1940,24 @@ Singleton {
         return _submit(text, false, skills, files);
     }
 
-    function _submit(text: string, deferred: bool, skills = [], files = [], localID = ""): bool {
+    function sendShell(key: int, id: string, command: string): bool {
+        if (activeSession?.key !== key || activeSession.sessionID !== id || !command.trim())
+            return false;
+        return _submit(command, false, [], [], "", true);
+    }
+
+    function _runShell(id: string, command: string): void {
+        Api.shell(root, id, command, (ok, data, status, generation, dispatched) => {
+            if (!ok)
+                toast(status || dispatched === false ? "Could not run the shell command" + (status ? " (HTTP " + status + ")" : "")
+                    : "Shell command not confirmed. Check the conversation before running it again.");
+        });
+    }
+
+    function _submit(text: string, deferred: bool, skills = [], files = [], localID = "", shell = false): bool {
         if (!online)
             return false;
-        const body = text.trim();
+        const body = shell ? text : text.trim();
         const s = activeSession;
         const refusal = !body ? "Enter a message" : !s ? "No session to send to" : !s.sessionID && s.status !== "draft" ? "The session is still being created"
             : actions.sendRefusal(s, true, _recovery?.key === s.key && !!_metadata[s.sessionID] && !_promptTurns[s.sessionID]?.check);
@@ -1950,6 +1966,10 @@ Singleton {
             return false;
         }
         if (_recovery?.key === s.key || (!deferred && _deferred.length)) {
+            if (shell) {
+                toast("Wait for the conversation to finish loading before running a command.");
+                return false;
+            }
             if (recoveryFailed) {
                 toast("Retry loading the conversation before sending.");
                 return false;
@@ -1963,7 +1983,11 @@ Singleton {
             return false;
         }
         const key = s.key;
-        const queued = _queue(activeIndex, body, files, localID);
+        if (shell && s.sessionID) {
+            _runShell(s.sessionID, body);
+            return true;
+        }
+        const queued = shell ? { local: "", started: false } : _queue(activeIndex, body, files, localID);
         const local = queued.local, started = queued.started;
         if (s.sessionID) {
             _touch(s.sessionID);
@@ -1971,8 +1995,10 @@ Singleton {
             return true;
         }
         const creation = _creating[key] = {
-            key, body, local, started, skills, files, directory: s.directory, deadline: Date.now() + 30000
+            key, body, local, started, skills, files, shell, origin: link.generation, directory: s.directory, deadline: Date.now() + 30000
         };
+        if (shell)
+            _put(activeIndex, Object.assign({}, s, { status: "thinking" }));
         createWatch.start();
         Api.create(root, P.NEW_SESSION_AGENT, s.directory, P.parseModelRef(s.model), (ok, data) => {
             if (_creating[key] !== creation)
@@ -2009,7 +2035,7 @@ Singleton {
     function _creationIndex(creation: var): int {
         const i = P.indexOfKey(sessions, creation.key);
         const tab = sessions[i];
-        return tab && !tab.sessionID && tab.messages.some(m => m.id === creation.local) ? i : -1;
+        return tab && !tab.sessionID && (creation.shell || tab.messages.some(m => m.id === creation.local)) ? i : -1;
     }
 
     function _finishCreation(creation: var, info: var): void {
@@ -2031,10 +2057,18 @@ Singleton {
         pending.resetStrangers();
         _touch(info.id);
         const next = Object.assign({}, sessions[i], { sessionID: info.id }, _infoFields(info, sessions[i]));
+        if (creation.shell)
+            next.status = "idle";
         delete next.draftFailures;
         _put(i, P.observeActivity(next, info.time));
         _listChanged();
-        _prompt(key, body, local, started, null, creation.skills, creation.files);
+        if (creation.shell) {
+            if (online && creation.origin === link.generation && _owns(info.id, key) && !actions.sendRefusal(next))
+                _runShell(info.id, body);
+            else
+                toast("The session changed. Shell command was not sent.");
+        } else
+            _prompt(key, body, local, started, null, creation.skills, creation.files);
     }
 
     function _canVerifyCreation(creation: var): bool {
@@ -2520,9 +2554,10 @@ Singleton {
         if (i < 0)
             return;
         const s = sessions[i];
-        const clean = P.invalidateTextGenerations(s);
+        let clean = P.invalidateTextGenerations(s);
         if (boundary) {
             const cut = actions.applyCut(sessionID, boundary, clean);
+            clean = Object.assign({}, clean, P.shellCut(clean, cut, _recovery));
             messages = cut.messages;
         }
         const inactive = s.key !== _activeKey;

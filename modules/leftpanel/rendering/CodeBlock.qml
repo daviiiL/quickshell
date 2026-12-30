@@ -43,7 +43,7 @@ Rectangle {
     property string applied: ""
 
     signal copyRequested(string text)
-    signal typed(string text)
+    signal typed(var event)
 
     function confirmCopy(): void {
         if (visible)

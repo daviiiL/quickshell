@@ -57,7 +57,7 @@ TextEdit {
         return positionToRectangle(length);
     }
 
-    signal typed(string text)
+    signal typed(var event)
 
     function asciiHost(host: string): string {
         if (!/[^\x00-\x7f]/.test(host))

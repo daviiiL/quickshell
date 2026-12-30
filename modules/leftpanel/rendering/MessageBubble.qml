@@ -61,7 +61,7 @@ Item {
     property bool live: false
     property string shown: ""
 
-    signal typed(string text)
+    signal typed(var event)
 
     function request(): void {
         if (!ready) return;
@@ -90,7 +90,7 @@ Item {
             planState.offset = raw.length;
             blocks = planState.parts;
         } else {
-            planState = Markdown.plan(raw, { plain: mine || isError, owner, appendGeneration });
+            planState = Markdown.plan(raw, { plain: mine || isError || role === "shell", owner, appendGeneration });
             blocks = Markdown.documents(planState);
         }
         if (continued && blocks.length === 1 && blocks[0].start === 0 && records[0].block.kind === blocks[0].kind) {
@@ -393,7 +393,7 @@ Item {
             role: "caption"
             caps: !root.deliveryStatus
             font.underline: !root.mine && root.outlined
-            text: root.deliveryStatus || (root.mine ? "you" : root.isError ? "error" : (root.author || "assistant"))
+            text: root.deliveryStatus || (root.mine ? "you" : root.isError ? "error" : root.role === "shell" ? "Shell" : (root.author || "assistant"))
             textFormat: Text.PlainText
             color: root.isError ? PanelTheme.alert : PanelTheme.author
         }
@@ -540,7 +540,7 @@ Item {
                 width: row.width
                 block: row.block
                 onLinkActivated: link => Opencode.openLink(link)
-                onTyped: text => root.typed(text)
+                onTyped: event => root.typed(event)
             }
         }
     }
@@ -553,7 +553,7 @@ Item {
             width: Math.min(root.limit, naturalWidth)
             onHeightChanged: root.relayout()
             onLinkActivated: link => Opencode.openLink(link)
-            onTyped: text => root.typed(text)
+            onTyped: event => root.typed(event)
         }
     }
 
@@ -571,7 +571,7 @@ Item {
             }
             onHeightChanged: root.relayout()
             onCopyRequested: text => root.copy(text, codeItem)
-            onTyped: text => root.typed(text)
+            onTyped: event => root.typed(event)
         }
     }
 }

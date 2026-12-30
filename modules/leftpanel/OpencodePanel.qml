@@ -333,6 +333,7 @@ FocusScope {
             }
             session: root.session
             onAboutToSend: morph.captureHistory()
+            onShellSent: log.resume()
             onSent: (source, text) => {
                 log.resume();
                 morph.start(source, text);
@@ -365,7 +366,7 @@ FocusScope {
             onVisibleChanged: if (!visible) cancelFlick()
             modelInfo: root.modelInfo
             menuID: menu.messageID
-            onTyped: text => composer.type(text)
+            onTyped: event => composer.type(event.text, event)
             onMenuRequested: (item, id, keyboard) => menu.openFor(item, id, keyboard)
             onChildRequested: id => root.navigate(id)
         }

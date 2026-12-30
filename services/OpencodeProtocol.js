@@ -9,6 +9,8 @@ var EVENT_TYPES = [
     "session.model.selected",
     "session.usage.updated",
     "session.inbox.cancelled",
+    "session.shell.started",
+    "session.shell.ended",
     "session.execution.started",
     "session.execution.succeeded",
     "session.execution.failed",
@@ -195,6 +197,7 @@ function userKey(id) {
 }
 
 function historyKey(m) {
+    if (m.role === "shell") return "shell:" + m.shellID;
     if (m.role === "user") return userKey(m.id);
     if ((m.role === "note" || m.role === "error") && isRawID(m.id) && m.id.includes(":")) return "compaction:" + m.id;
     if (m.role === "report" && m.id.includes(":")) return "report:" + m.id;
@@ -563,9 +566,20 @@ function sameAssistant(row, id) {
     return !!owner && serverMessageID(row) === owner;
 }
 
+function beforeShells(rows) {
+    let end = rows.length;
+    while (end && rows[end - 1].role === "shell") --end;
+    return end;
+}
+
+function assistantInsert(rows, parent) {
+    const end = beforeShells(rows);
+    if (end < rows.length && sameAssistant(rows[end - 1], parent)) return end;
+}
+
 function streamTailIndex(rows, id) {
     let at = rows.length - 1;
-    while (rows[at]?.inbox || (rows[at]?.role === "note" && rows[at].id?.startsWith("note:") && rows[at].text !== "compacted")) --at;
+    while (rows[at]?.inbox || rows[at]?.role === "shell" || (rows[at]?.role === "note" && rows[at].id?.startsWith("note:") && rows[at].text !== "compacted")) --at;
     while (rows[at]?.id !== id && !rows[at]?.streaming && sameAssistant(rows[at], id)) --at;
     return at;
 }
@@ -1128,7 +1142,7 @@ function textPart(session, input, type, part, step, next) {
         }
         if (saved && type === "session.text.delta") saved.row = m;
         return m;
-    }, input.insert);
+    }, input.insert ?? (input.at < 0 ? assistantInsert(input.messages, id) : undefined));
 }
 
 function withTool(messages, data, make, change, priorAssistant) {
@@ -1153,7 +1167,7 @@ function withTool(messages, data, make, change, priorAssistant) {
     return withMessage(messages, at, make, function (m) {
         if (parent) m.messageID = parent;
         return change(m);
-    }, insert);
+    }, insert ?? (at < 0 && parent ? assistantInsert(messages, parent) : undefined));
 }
 
 function toolFinished(messages, data, state) {
@@ -1363,8 +1377,10 @@ function interruptedRows(rows, tentative) {
 
 function retainTerminal(next, previous, missing, event) {
     const rows = next.messages;
-    const at = settlesAutoFailure(previous.autoAttempt, event)
+    let at = settlesAutoFailure(previous.autoAttempt, event)
         ? rows.findIndex(row => row.autoFailure === previous.autoAttempt) : rows.length - 1;
+    if (next.status === "error")
+        while (rows[at]?.inbox) --at;
     const terminal = rows[at];
     if (next.status === "error" && (terminal?.role !== "error" || isRawID(terminal.id))) return;
     const turn = previous.pendingTurn;
@@ -1410,7 +1426,9 @@ function placeTerminal(next, deliveries) {
     let end = rows.length;
     if (next.earlier)
         while (end && rows[end - 1].inbox) --end;
-    while (end && rows[end - 1].queuedAtStop && rows[end - 1].inbox && rows[end - 1].id !== next.terminalPrompt) --end;
+    const ownedError = next.terminalPrompt && next.terminalRow?.role === "error";
+    while (end && rows[end - 1].inbox && rows[end - 1].id !== next.terminalPrompt
+            && (ownedError || rows[end - 1].queuedAtStop)) --end;
     const user = textBoundary(rows, end).user;
     if (deliveries?.has(user))
         next.terminalPrompt = user;
@@ -1447,9 +1465,100 @@ function repeatedCompletion(session, event) {
         && !!session.sessionID && eventSessionID(event) === session.sessionID && !!session.completions?.has(event.id);
 }
 
+function shellRow(id, shellID, shell, output) {
+    if (typeof shellID !== "string" || !shellID || typeof shell.command !== "string"
+            || !["running", "exited", "timeout", "killed"].includes(shell.status)) return null;
+    const running = shell.status === "running";
+    const status = shell.status === "exited" && Number.isFinite(shell.exit) ? "exit " + shell.exit : shell.status;
+    const hasOutput = !running && typeof output?.output === "string";
+    const body = hasOutput ? output.output || "(no output)" : "(output unavailable)";
+    const text = "$ " + shell.command + "\n[" + status + (output?.truncated ? ", truncated" : "") + "]" + (running ? "" : "\n" + body);
+    return { id, shellID, role: "shell", text, running, hasOutput, streaming: false };
+}
+
+function shellCut(session, cut, recovery) {
+    const removedShells = cut?.removedShells ?? session.removedShells;
+    const pending = new Map(session.pendingShellCuts);
+    if (recovery?.changes && recovery.key === session.key) {
+        for (const event of recovery.changes.values())
+            if (event.type.startsWith("session.shell.") && event.data.shell?.id && !pending.has(event.data.shell.id))
+                pending.set(event.data.shell.id, null);
+    }
+    if (!cut?.repair.placed) {
+        const kept = new Set(cut?.messages);
+        for (const row of session.messages)
+            if (row.role === "shell" && !removedShells?.has(row.shellID) && !kept.has(row))
+                pending.set(row.shellID, row);
+    }
+    return { removedShells, pendingShellCuts: pending.size ? pending : undefined };
+}
+
+function mergeShell(current, saved) {
+    const newer = !saved.hasOutput && (current.hasOutput || (saved.running && !current.running));
+    return newer ? Object.assign({}, current, { id: saved.id }) : saved;
+}
+
+function resolveShellCut(session, page) {
+    if (!session.pendingShellCuts || !page) return session;
+    const pending = new Map(session.pendingShellCuts);
+    page.messages.forEach((row, i) => {
+        if (row.role !== "shell") return;
+        const held = pending.get(row.shellID);
+        if (held) page.messages[i] = mergeShell(held, row);
+        pending.delete(row.shellID);
+    });
+    const next = Object.assign({}, session);
+    if (pending.size && !page.evidence?.complete) {
+        next.pendingShellCuts = pending;
+        return next;
+    }
+    delete next.pendingShellCuts;
+    if (pending.size) {
+        next.removedShells = new Set(session.removedShells);
+        for (const id of pending.keys()) next.removedShells.add(id);
+        if (session.messages.some(row => pending.has(row.shellID)))
+            next.messages = session.messages.filter(row => !pending.has(row.shellID));
+    }
+    return next;
+}
+
+function shellEvent(session, event) {
+    const { shell, output } = event.data;
+    if (!isObject(shell)) return session;
+    const at = session.messages.findIndex(m => m.role === "shell" && m.shellID === shell.id);
+    const prior = session.messages[at];
+    if (!prior && session.removedShells?.has(shell.id)) return session;
+    const start = event.type === "session.shell.started";
+    const id = start && typeof event.id === "string" ? event.id.replace(/^evt_/, "msg_") : prior?.id || "";
+    if (prior && (prior.hasOutput || start)) {
+        if (start && !prior.id && isRawID(id)) {
+            const messages = session.messages.slice();
+            messages[at] = Object.assign({}, prior, { id });
+            return Object.assign({}, session, { messages });
+        }
+        return session;
+    }
+    const row = shellRow(id, shell.id, shell, output);
+    if (!row) return session;
+    if (!prior && session.pendingShellCuts?.has(shell.id)) {
+        const held = session.pendingShellCuts.get(shell.id);
+        if (start || (held?.hasOutput && !row.hasOutput)) return session;
+        return Object.assign({}, session, { pendingShellCuts: new Map(session.pendingShellCuts).set(shell.id, row) });
+    }
+    const messages = session.messages.slice();
+    if (at < 0) {
+        let end = messages.length;
+        while (end && messages[end - 1].inbox) --end;
+        messages.splice(end, 0, row);
+    } else messages[at] = row;
+    return Object.assign({}, session, { messages });
+}
+
 function reduceEvent(session, event, now, metadataOnly, snapshot, parts, inboxPart) {
     if (!isObject(event) || !session.sessionID || eventSessionID(event) !== session.sessionID) return session;
     const data = event.data;
+    if (event.type === "session.shell.started" || event.type === "session.shell.ended")
+        return metadataOnly ? session : shellEvent(session, event);
     if (event.type === "session.inbox.enqueued") {
         const row = isObject(data.item) && data.item.type === "synthetic" ? reportRow(data.inboxID, data.item.payload) : null;
         if (!row) return session;
@@ -1643,7 +1752,17 @@ function reduceEvent(session, event, now, metadataOnly, snapshot, parts, inboxPa
         if (metadataOnly) next.unseen = true;
         else if (settlesAutoFailure(session.autoAttempt, event))
             next.messages = withAutoFailure(settled(session.messages, "failed"), session.autoAttempt, now);
-        else next.messages = appendedError(settled(session.messages, "failed"), errorText(data), now);
+        else {
+            const rows = settled(session.messages, "failed");
+            let end = rows.length;
+            while (end && rows[end - 1].inbox) --end;
+            const last = rows[end - 1], text = errorText(data);
+            if (end < rows.length && event.type === "session.step.failed")
+                next.messages = appendedError(rows.slice(0, end), text, now).concat(rows.slice(end));
+            else if (end < rows.length && last?.role === "error" && last.text === text && !last.autoFailure)
+                next.messages = rows;
+            else next.messages = appendedError(rows, text, now);
+        }
         break;
     case "session.compaction.started":
         if (data.reason === "auto") next.autoAttempt = { id: autoStartID(event) };
@@ -2399,7 +2518,9 @@ function mergeHistory(local, history, busy, before, confirmedIdle, outstanding, 
         const key = transcriptKey(m);
         if (inserts[key]) inserts[key].forEach(function (item) { out.push(item); });
         const current = mine[key];
-        if (current && (changed(current) || (!confirmedIdle && longerReply(current, m)))) {
+        if (current && m.role === "shell") {
+            out.push(mergeShell(current, m));
+        } else if (current && (changed(current) || (!confirmedIdle && longerReply(current, m)))) {
             out.push(current);
         } else if (current && current.streaming && !current.reused && !confirmedIdle) {
             const longer = before && m.text.length > current.text.length && m.text.startsWith(current.text);
@@ -2478,6 +2599,9 @@ function fromHistory(apiMessages, include, page) {
             if (attachmentCount(msg)) m.attachments = attachmentCount(msg);
             if (Array.isArray(msg.files) && msg.files.length) m.fileTags = fileTags(msg.files);
             out.push(m);
+        } else if (valid && msg.type === "shell") {
+            const row = shellRow(msg.id, msg.shellID, msg, msg.output);
+            if (row) out.push(row);
         } else if (msg.type === "synthetic") {
             const row = valid && reportRow(msg.id, msg);
             if (row) out.push(row);
@@ -2531,9 +2655,10 @@ function historyPage(data, cursor, include) {
         return true;
     });
     page.messages = historyRows(messages);
-    const tail = messages[messages.length - 1];
-    if (data[0]?.type === "assistant" && !Number.isFinite(data[0].time?.completed)
-            && tail?.role === "assistant" && serverMessageID(tail) === data[0].id)
+    const tail = messages[beforeShells(messages) - 1];
+    const latest = data.find(m => m?.type !== "shell");
+    if (latest?.type === "assistant" && !Number.isFinite(latest.time?.completed)
+            && tail?.role === "assistant" && serverMessageID(tail) === latest.id)
         page.unfinished = tail.id;
     return page;
 }
@@ -3371,6 +3496,10 @@ function recordRecovery(attempt, messages, event, part, ended) {
         const row = isObject(data.item) && data.item.type === "synthetic" ? reportRow(data.inboxID, data.item.payload) : null;
         if (row) attempt.reports?.set(row.id, row);
         else if (data.item?.type !== "user") attempt.inert?.add(data.inboxID);
+    } else if (type.startsWith("session.shell.")) {
+        if (attempt.started && !attempt.changes.has(attempt.started.id))
+            attempt.changes.set(attempt.started.id, attempt.started.event);
+        attempt.changes.set(JSON.stringify([type, data.shell?.id]), event);
     } else if (type.startsWith("session.tool."))
         attempt.changes.set(JSON.stringify([type, data.assistantMessageID, data.id]), event);
     if (type === "session.reasoning.started" && isServerID(data.assistantMessageID))
@@ -3400,7 +3529,7 @@ function recoverTranscript(session, page, attempt) {
     let result = refreshHistory(base, page, base.messages, !base.pendingTurn, { terminalRow: base.terminalRow });
     if (result.autoAttempt?.text && page.runningAutoID)
         result.messages = withAutoFailure(result.messages, result.autoAttempt, Date.now());
-    if (page.unfinished && (session.executing || isBusy(session.status)) && !changes.has(page.unfinished)) {
+    if (page.unfinished && (session.executing || isBusy(session.status)) && changes.get(page.unfinished)?.type !== "session.text.ended") {
         const closed = session.textCursor?.state === "closed" && session.textCursor.id === page.unfinished;
         const finished = session.messages.find(m => m.completedStep && !m.archiveKey && m.id === page.unfinished);
         result.messages = result.messages.map(row => {
@@ -3421,6 +3550,14 @@ function recoverTranscript(session, page, attempt) {
     }
     let covered = page.earlier ? Array.from(changes.keys()).filter(id => known.has(id)).length : 0;
     for (const [id, event] of changes) {
+        if (event.type === "session.text.started") {
+            if (part?.event === event) restorePart();
+            continue;
+        }
+        if (event.type.startsWith("session.shell.")) {
+            result = shellEvent(result, event);
+            continue;
+        }
         if (event.type === "session.inbox.delivered") {
             if (known.has(id)) {
                 if (covered) --covered;
@@ -3455,7 +3592,8 @@ function recoverTranscript(session, page, attempt) {
         const updated = reduceEvent(result, event, Date.now(), false);
         if (updated) result.messages = updated.messages;
     }
-    if (part && !result.messages.some(m => m.id === part.id && !m.archiveKey)) {
+    function restorePart() {
+        if (result.messages.some(m => m.id === part.id && !m.archiveKey)) return;
         result = reduceEvent(result, part.event, Date.now(), false);
         if (part.text)
             result = reduceEvent(result, { type: "session.text.delta", data: Object.assign({}, part.event.data, { delta: part.text }) }, Date.now(), false);
@@ -3463,6 +3601,7 @@ function recoverTranscript(session, page, attempt) {
         if (page.earlier && tail?.id === part.id && !changes.has(tail.turnUser))
             result.messages[result.messages.length - 1] = copyRow(tail, { turnUser: "" });
     }
+    if (part && !changes.has(part.id)) restorePart();
     if (attempt.boundary) {
         const { owner, later } = attempt.boundary;
         const raw = Array.from(page.rawIDs || []), at = raw.indexOf(owner);
@@ -3495,7 +3634,7 @@ function refreshHistory(session, page, snapshot, confirmedIdle, options = {}) {
     const prior = clean.confirmed || [];
     let history = page.messages, earlier = page.earlier;
     const prompt = clean.pendingTurn?.prompt || clean.sentPrompt;
-    const reuse = !replacement && !page.cutRange && !clean.cutRange && !clean.refreshFailed && !page.walk?.invalid && !clean.walk?.invalid;
+    const reuse = !replacement && !clean.pendingShellCuts && !page.cutRange && !clean.cutRange && !clean.refreshFailed && !page.walk?.invalid && !clean.walk?.invalid;
     let overlap = reuse && earlier && history.length && prior.rows ? prior.indexOf(historyKey(history[0])) : -1;
     if (overlap >= 0 && (prior.lastIndexOf(prior[overlap]) !== overlap ||
             (prompt && history[0].role === "assistant" && !history.some(row => row.role === "user")) ||
@@ -3514,6 +3653,7 @@ function refreshHistory(session, page, snapshot, confirmedIdle, options = {}) {
     } else if (overlap > 0) {
         const rows = prior.rows.slice(0, overlap);
         if (rows.length === overlap && rows.every((m, i) => historyKey(m) === prior[i]
+                && (m.role !== "shell" || m.hasOutput)
                 && !rawIDs?.has(serverMessageID(m)) && !rawIDs?.has(m.answer?.starter?.id))
                 && serverMessageID(rows[overlap - 1]) !== serverMessageID(history[0])) {
             history = historyRows(rows.concat(bound));
@@ -3700,9 +3840,10 @@ function refreshHistory(session, page, snapshot, confirmedIdle, options = {}) {
         }
     } else next.messages = scopeParts(history, new Set(), "");
     if (busy && !clean.refreshFailed && page.unfinished && (!replacement || clean.skippedText)) {
-        const tail = next.messages[next.messages.length - 1];
+        const index = beforeShells(next.messages) - 1;
+        const tail = next.messages[index];
         const previous = clean.messages.find(row => row.id === page.unfinished && !row.archiveKey);
-        const server = page.messages[page.messages.length - 1];
+        const server = page.messages[beforeShells(page.messages) - 1];
         const frozen = previous?.streaming && (!clean.textCursor || clean.skippedText);
         const corrected = frozen && (!previous.text.startsWith(server.text)
             || (previous.answer?.starter && server.answer?.starter && !sameStarter(previous.answer.starter, server.answer.starter)));
@@ -3711,7 +3852,7 @@ function refreshHistory(session, page, snapshot, confirmedIdle, options = {}) {
         if (tail?.id === page.unfinished && !tail.completedStep && !previous?.completedStep
                 && (corrected || ((frozen || resumed) && !tail.streaming))) {
             next.messages = next.messages.slice();
-            next.messages[next.messages.length - 1] = copyRow(corrected ? server : tail, { streaming: true });
+            next.messages[index] = copyRow(corrected ? server : tail, { streaming: true });
         }
     }
     if (confirmedIdle && !replacement && clean.messages.some(row => row.inbox)) {
@@ -4055,7 +4196,7 @@ function hasMessageID(record) {
 function serverMessageID(message) {
     if (!isObject(message) || typeof message.id !== "string") return "";
     if (message.role === "tool") return isServerID(message.messageID) ? message.messageID : "";
-    if (["user", "note", "error", "report"].includes(message.role)) return isRawID(message.id) ? message.id : "";
+    if (["user", "note", "error", "report", "shell"].includes(message.role)) return isRawID(message.id) ? message.id : "";
     return message.role === "assistant" ? targetID(message.id) : "";
 }
 
@@ -4293,7 +4434,7 @@ function editInsertion(draft, text) {
 function menuItems(message, busy, acting, staged, selection, earlier) {
     if (!isObject(message) || message.streaming) return [];
     const role = message.role;
-    if (!["user", "assistant", "tool", "error", "report"].includes(role)) return [];
+    if (!["user", "assistant", "tool", "error", "report", "shell"].includes(role)) return [];
     const why = busy ? "The session is busy" : acting ? "Another action is still running for this session"
         : message.inbox ? "Wait for this message to be delivered."
         : !serverMessageID(message) ? "The message has not reached the server yet"

@@ -18,10 +18,28 @@ Item {
     property var draft: null
     property bool ready: false
     property bool restoring: false
+    property bool shellMode: false
+    readonly property string sessionID: session?.sessionID || ""
+    property string previousSessionID: ""
+    property int pasteEpoch: 0
+    onShellModeChanged: ++pasteEpoch
+    onSessionKeyChanged: {
+        ++pasteEpoch;
+        shellMode = false;
+    }
+    onSessionIDChanged: {
+        if (previousSessionID || !sessionID) {
+            ++pasteEpoch;
+            shellMode = false;
+        }
+        previousSessionID = sessionID;
+    }
     readonly property bool saveDraft: ready && !!draft && !restoring
 
     function restoreDraft(): void {
-        if (!saveDraft) return;
+        ++pasteEpoch;
+        shellMode = false;
+        if (!ready || !draft || restoring) return;
         restoring = true;
         field.text = draft.text;
         input.cursorPosition = draft.cursor;
@@ -67,12 +85,13 @@ Item {
 
     function readFiles(urls: var): void {
         if (reading || !canSend || !allowSuggestions) return;
+        const epoch = pasteEpoch;
         reading = true;
         if (!Opencode.readFiles(urls, result => {
             reading = false;
             if (result.error) Opencode.toast(result.error);
             else if (result.files) addFiles(result.files);
-            else if (result.paste && input.activeFocus && allowSuggestions) input.paste();
+            else if (result.paste && epoch === pasteEpoch && input.activeFocus && allowSuggestions) input.paste();
         })) {
             reading = false;
             Opencode.toast("Clipboard is busy. Try again.");
@@ -84,7 +103,7 @@ Item {
     property bool dismissed: false
     readonly property string directory: session?.directory || ""
     readonly property string token: {
-        if (!visible || !enabled || !allowSuggestions || !canSend || !input?.activeFocus
+        if (shellMode || !visible || !enabled || !allowSuggestions || !canSend || !input?.activeFocus
                 || input.selectionStart !== input.selectionEnd) return "";
         const text = field.text;
         if (/^\/rename\s/i.test(text)) return "";
@@ -123,7 +142,11 @@ Item {
         dismissed = false;
         if (token.startsWith("@")) fetchSkills();
     }
-    onDirectoryChanged: resetSkills()
+    onDirectoryChanged: {
+        ++pasteEpoch;
+        shellMode = false;
+        resetSkills();
+    }
     onCanSendChanged: if (!canSend) resetSkills()
     onVisibleChanged: if (!visible) resetSkills()
 
@@ -219,8 +242,23 @@ Item {
             .map(m => ({id:m.id,mention:{start:m.start-offset,end:m.end-offset,text:"@" + m.id}}));
     }
 
+    function enterShell(event: var): bool {
+        if (!shellMode && !reading && !event.isAutoRepeat && event.text === "!"
+                && !(event.modifiers & ~Qt.ShiftModifier) && !input.length && !input.inputMethodComposing) {
+            shellMode = true;
+            return true;
+        }
+        return false;
+    }
+
     function inputKey(event: var): bool {
         const mods = event.modifiers & ~Qt.KeypadModifier;
+        if (enterShell(event)) return true;
+        if (shellMode && ((!mods && (event.key === Qt.Key_Escape || (!input.length && event.key === Qt.Key_Backspace)))
+                || (!input.length && event.key === Qt.Key_C && mods === Qt.ControlModifier))) {
+            shellMode = false;
+            return true;
+        }
         if (event.key === Qt.Key_C && mods === Qt.ControlModifier) {
             if (!event.isAutoRepeat)
                 input.clear();
@@ -268,9 +306,10 @@ Item {
     }
 
     readonly property bool canSend: Opencode.connection === "online" && !!session
-    readonly property string action: files.length ? "send" : State.composer(P.isBusy(session?.status), Opencode.waitingCount, field.text)
+    readonly property string action: shellMode || files.length ? "send" : State.composer(P.isBusy(session?.status), Opencode.waitingCount, field.text)
 
     signal aboutToSend()
+    signal shellSent()
     signal sent(Item source, string text)
 
     implicitHeight: content.implicitHeight + 14 + Theme.ui.mainBarHairWidth + strip.height
@@ -279,14 +318,16 @@ Item {
         field.textArea.forceActiveFocus();
     }
 
-    function type(text: string): void {
+    function type(text: string, event = null): void {
         if (!root.canSend)
             return;
-        field.textArea.insert(field.textArea.cursorPosition, text);
+        if (!event || !enterShell(event))
+            field.textArea.insert(field.textArea.cursorPosition, text);
         root.focusField();
     }
 
     function insertEdit(text: string): void {
+        shellMode = false;
         const insert = P.editInsertion(field.text, text);
         field.textArea.insert(0, insert.text);
         field.textArea.cursorPosition = insert.cursor;
@@ -297,6 +338,14 @@ Item {
         if (!root.canSend || reading)
             return;
         let txt = field.text.trim();
+        if (shellMode) {
+            if (txt && Opencode.sendShell(sessionKey, sessionID, field.text)) {
+                shellMode = false;
+                field.text = "";
+                shellSent();
+            }
+            return;
+        }
         if (txt.length === 0 && !files.length)
             return;
         if (/^\/rename\s/i.test(txt)) {
@@ -386,10 +435,19 @@ Item {
         anchors.bottomMargin: 3
         spacing: 10
 
+        StyledText {
+            visible: root.shellMode
+            text: "Shell"
+            role: "caption"
+            color: PanelTheme.alert
+            Layout.alignment: Qt.AlignBottom
+            Layout.bottomMargin: (field.baseHeight - implicitHeight) / 2
+        }
+
         StyledTextArea {
             id: field
             objectName: "composerField"
-            border.color: root.input.activeFocus ? Qt.darker(PanelTheme.primary, 1 / 0.6) : Colors.lineOn
+            border.color: root.shellMode ? PanelTheme.alert : root.input.activeFocus ? Qt.darker(PanelTheme.primary, 1 / 0.6) : Colors.lineOn
             border.width: root.input.activeFocus ? 3 : 1
             textArea.selectionColor: Colors.primary
             textArea.selectedTextColor: Colors.fgPrimary
@@ -403,14 +461,14 @@ Item {
                 root.trackEdits(text);
             }
             maxHeight: root.fieldLimit
-            placeholderText: root.reading ? "Reading attachment…" : "Message…"
+            placeholderText: root.reading ? "Reading attachment…" : root.shellMode ? "Command…" : "Message…"
             onSubmitted: root.submit()
         }
 
         PanelIconButton {
             intent: root.action
             layoutPreset: PanelTheme.Composer
-            targetKey: String(root.sessionKey)
+            targetKey: JSON.stringify([root.sessionKey, root.sessionID, root.shellMode])
             enabled: root.canSend
             Layout.alignment: Qt.AlignBottom
             onTriggered: action => action === "stop" ? Opencode.stop() : root.submit()
