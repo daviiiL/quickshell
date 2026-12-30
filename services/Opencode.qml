@@ -93,6 +93,10 @@ Singleton {
     readonly property int waitingCount: _deferred.length
     readonly property var queuedMessages: activeSession?.messages.filter(row => row.inbox) || []
     readonly property int queuedCount: queuedMessages.length
+    property var _resend: null
+    readonly property bool resending: !!_resend && _resend.id === activeSession?.sessionID
+    readonly property bool canResendQueued: online && !_recovery && P.canResendQueued(activeSession)
+    onCanResendQueuedChanged: if (!canResendQueued) _resend = null
     readonly property var waitingMessages: _deferred.filter(item => item.key === _activeKey)
         .map(item => ({ localID: item.localID, text: item.text, fileTags: P.fileTags(item.files) }))
     readonly property bool recoveryFailed: !!_recovery?.failed
@@ -2407,6 +2411,50 @@ Singleton {
                 pending.refresh(true);
             }
         }));
+    }
+
+    function resendQueued(): void {
+        const s = activeSession;
+        if (!canResendQueued || resending)
+            return;
+        const refusal = actions.sendRefusal(s);
+        if (refusal) {
+            toast(refusal);
+            return;
+        }
+        const id = s.sessionID, attempt = { id };
+        _resend = attempt;
+        resendWatch.restart();
+        const current = () => _resend === attempt && resending && canResendQueued;
+        const settle = (ok, data, status) => {
+            if (ok || status === 409 || _resend !== attempt)
+                return;
+            _resend = null;
+            toast("Could not resend the queued messages");
+        };
+        Api.read(link, Api.inbox(id), (ok, rows) => {
+            if (!current())
+                return;
+            if (!ok || !Array.isArray(rows)) {
+                settle(false, null, 0);
+                return;
+            }
+            const users = rows.filter(row => row.type === "user");
+            const held = users.filter(row => row.delivery === "queue");
+            if (!users.length) {
+                _beginRecovery(activeSession);
+                _loadMessages(id);
+            } else if (held.length)
+                held.forEach(row => Api.steer(root, id, row.id, settle));
+            else
+                Api.resumeInbox(root, id, settle);
+        });
+    }
+
+    Timer {
+        id: resendWatch
+        interval: 10000
+        onTriggered: root._resend = null
     }
 
     function renameSession(title: string): bool {

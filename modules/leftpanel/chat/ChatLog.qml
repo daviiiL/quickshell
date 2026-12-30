@@ -469,6 +469,17 @@ ListView {
                     onTyped: event => root.typed(event)
                 }
             }
+
+            PanelLabelButton {
+                objectName: "resendQueued"
+                visible: root.pendingRows.length > 0 && Opencode.canResendQueued
+                x: Math.min(queue.width, PanelTheme.readingInset(queue.width) + PanelTheme.proseWidth) - width
+                intent: "resendQueued"
+                text: Opencode.queuedCount > 1 ? "Resend all" : "Resend"
+                targetKey: String(root.sessionKey)
+                loading: Opencode.resending
+                onTriggered: Opencode.resendQueued()
+            }
         }
     }
 

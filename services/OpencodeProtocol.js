@@ -1969,6 +1969,12 @@ function isBusy(status) {
     return status === "thinking" || status === "tool" || status === "responding" || status === "compacting";
 }
 
+function canResendQueued(session) {
+    if (!session?.sessionID || session.executing || isBusy(session.status) || session.permission || session.form) return false;
+    const queued = session.messages.filter(row => row.inbox);
+    return queued.length > 0 && queued.every(row => isServerID(row.id));
+}
+
 function indexOfKey(sessions, key) {
     for (let i = 0; i < sessions.length; ++i)
         if (sessions[i].key === key) return i;
@@ -4746,7 +4752,7 @@ if (typeof module !== "undefined") {
     module.exports = {
         EVENT_TYPES, parseSseLine, eventSessionID, readdress, parseModelRef, formatModelRef, newSession, reduce, stage, ownerOf,
         appendGeneration, invalidateTextGenerations, appendUser, acknowledgeUser,
-        STARTING_MS, isRelayed, isTurnEnd, isBusy, indexOfKey, startingLive, expiredStarting, observeActivity, reconcile, pendingTargets,
+        STARTING_MS, isRelayed, isTurnEnd, isBusy, canResendQueued, indexOfKey, startingLive, expiredStarting, observeActivity, reconcile, pendingTargets,
         applyPending, removeEntry, markUnseen, sendFailed, freshCreation, loadFailed, mergeHistory, stopTargets, pruneParents, hasVariant,
         fromHistory, toolSummary, groupModels, resolveModel, recentDirs, groupSessions, normalizeDir, shortDir,
         sessionLabel, contextSummary, parseState, serializeState, exportFileName, isServerID, serverMessageID, copySource,

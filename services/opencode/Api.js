@@ -106,6 +106,14 @@ function interrupt(client, id, done) {
     client.request("POST", sessionPath(id, "/interrupt"), null, done);
 }
 
+function resumeInbox(client, id, done) {
+    client.request("POST", sessionPath(id, "/interrupt?resume=true"), null, done);
+}
+
+function steer(client, id, inboxID, done) {
+    client.request("PATCH", sessionPath(id, "/inbox/" + encodeURIComponent(inboxID)), { delivery: "steer" }, done);
+}
+
 function rename(client, id, title, done) {
     client.request("PATCH", sessionPath(id), { title }, done);
 }
@@ -152,4 +160,4 @@ function revert(client, id, step, messageID, done) {
 if (typeof module !== "undefined")
     module.exports = { info, models, providers, defaultModel, projects, sessions, active, events, directory,
         sessionPath, usage, exportPath, inbox, pending, historyPagePath, actionPage, latest, read, readGroup, create,
-        remove, skills, prompt, interrupt, rename, selectModel, compact, fork, permissionPath, reply, revertStageBody, revert };
+        remove, skills, prompt, interrupt, resumeInbox, steer, rename, selectModel, compact, fork, permissionPath, reply, revertStageBody, revert };
