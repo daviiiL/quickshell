@@ -436,6 +436,7 @@ Item {
         spacing: 10
 
         StyledText {
+            typeScale: PanelTheme.composerFont
             visible: root.shellMode
             text: "Shell"
             role: "caption"
@@ -450,6 +451,7 @@ Item {
             border.color: root.shellMode ? PanelTheme.alert : root.input.activeFocus ? Qt.darker(PanelTheme.primary, 1 / 0.6) : Colors.lineOn
             border.width: root.input.activeFocus ? 3 : 1
             textArea.selectionColor: Colors.primary
+            textArea.font: PanelTheme.composerFont.fonts.body
             textArea.selectedTextColor: Colors.fgPrimary
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignBottom

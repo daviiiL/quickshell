@@ -77,6 +77,7 @@ Item {
 
         StyledText {
             id: label
+            typeScale: PanelTheme.chatFont
             anchors {
                 left: icon.right
                 leftMargin: 6

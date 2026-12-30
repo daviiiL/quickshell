@@ -231,6 +231,7 @@ Rectangle {
 
     StyledText {
         id: tag
+        typeScale: PanelTheme.chatFont
         x: root.inset
         height: root.headHeight
         width: Math.min(implicitWidth, Math.max(0, root.width - 36 - 2 * root.inset - pages.width))
@@ -335,7 +336,7 @@ Rectangle {
             Binding on font {
                 when: edit.visible
                 restoreMode: Binding.RestoreNone
-                value: root.literal ? Theme.font.fonts.body : Theme.font.code
+                value: root.literal ? PanelTheme.chatFont.fonts.body : PanelTheme.chatFont.code
             }
             textFormat: TextEdit.PlainText
             color: Colors.fgSurface

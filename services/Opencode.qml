@@ -31,7 +31,8 @@ Singleton {
     readonly property bool anyBusy: sessions.some(s => P.isBusy(s.status))
     readonly property bool attention: sessions.some(s => !!(s.permission || s.form))
     property bool detached: false
-    property bool dockPinned: true
+    property bool _dockPinned: true
+    readonly property bool dockPinned: Preferences.opencodeReservation && _dockPinned
     property var models: []
     property var recentDirs: []
     property var history: []
@@ -369,7 +370,7 @@ Singleton {
         if (!list.length)
             list.push(_draft(_defaultDir(), ""));
         detached = state.detached;
-        dockPinned = state.pinned;
+        _dockPinned = state.pinned;
         const first = list[Math.min(state.active, list.length - 1)];
         first.lastViewed = ++_viewSeq;
         sessions = list;
@@ -382,7 +383,7 @@ Singleton {
     function _persist(): void {
         if (!_stateLoaded)
             return;
-        _desiredState = P.serializeState(sessions, activeIndex, detached, dockPinned);
+        _desiredState = P.serializeState(sessions, activeIndex, detached, _dockPinned);
         _writeState();
     }
 
@@ -1784,7 +1785,9 @@ Singleton {
     }
 
     function setDockPinned(on: bool): void {
-        dockPinned = on;
+        if (!Preferences.opencodeReservation)
+            return;
+        _dockPinned = on;
         _persist();
     }
 
@@ -2530,6 +2533,8 @@ Singleton {
     }
 
     function exportSession(): void {
+        if (!Preferences.opencodeExport)
+            return;
         const s = activeSession;
         if (online && s && s.sessionID && !exporter.start(s.sessionID, home + "/Downloads/" + P.exportFileName(s.title, new Date())))
             toast(exporter.running ? "An export is already running" : "Could not export the session");

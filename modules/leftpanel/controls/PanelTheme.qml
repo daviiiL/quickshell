@@ -2,14 +2,18 @@ pragma Singleton
 
 import QtQuick
 import qs.common
+import qs.services
 import "../../../common/TypeScale.js" as TS
 
 QtObject {
     enum Role { Default, Primary, Alert, Warning, Success, Subtle }
     enum Layout { Plain, Rail, Menu, Sheet, Caption, Composer, Pager, Inline, Field }
 
-    readonly property var reading: TS.reading(Theme.font.rem)
-    readonly property var expandedReading: TS.reading(Theme.font.rem, true)
+    readonly property ThemeFont chatFont: ThemeFont { offset: Preferences.opencodeChatOffset }
+    readonly property ThemeFont sidebarFont: ThemeFont { offset: Preferences.opencodeSidebarOffset }
+    readonly property ThemeFont composerFont: ThemeFont { offset: Preferences.opencodeComposerOffset }
+    readonly property var reading: TS.reading(chatFont.rem)
+    readonly property var expandedReading: TS.reading(chatFont.rem, true)
     readonly property int proseWidth: 900
     readonly property int compactWidth: Theme.ui.aiPanelWidth - Theme.ui.aiRailWidth
 
@@ -18,7 +22,7 @@ QtObject {
     }
 
     readonly property var railRow: ({ role: "bodyStrong", icon: "md", inset: 8 + Theme.ui.mainBarHairWidth,
-        spacing: 9, height: Math.max(32, Theme.font.roles.bodyStrong.lineHeight + 12), noteLimit: 72 })
+        spacing: 9, height: Math.max(32, sidebarFont.roles.bodyStrong.lineHeight + 12), noteLimit: 72 })
     readonly property var menuRow: ({ role: "body", icon: "sm", inset: 9,
         spacing: 9, height: Math.max(30, Theme.font.roles.body.lineHeight + 10) })
     readonly property var sheetRow: ({ role: "body", icon: "md", inset: 8,

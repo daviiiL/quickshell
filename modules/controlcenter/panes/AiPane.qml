@@ -207,6 +207,66 @@ Item {
                     color: Colors.error
                 }
             }
+
+            GroupLabel { text: "Panel appearance" }
+
+            GroupBox {
+                Repeater {
+                    model: ["Chat", "Sidebar", "Composer"]
+                    delegate: SliderRow {
+                        required property string modelData
+                        stepCount: Preferences.maxFontOffset - Preferences.minFontOffset
+                        readonly property int offset: Preferences["opencode" + modelData + "Offset"]
+                        iconSymbol: "format_size"
+                        label: modelData + " text"
+                        value: (offset - Preferences.minFontOffset) / stepCount
+                        valueText: (offset > 0 ? "+" : "") + offset
+                        showSeparator: true
+                        onMoved: v => Preferences["setOpencode" + modelData + "Offset"](Preferences.minFontOffset + v * stepCount)
+                    }
+                }
+
+                SliderRow {
+                    readonly property int percent: Preferences.opencodeButtonPercent
+                    iconSymbol: "vertical_align_bottom"
+                    label: "Button area"
+                    sub: "Sidebar height"
+                    stepCount: 36
+                    value: percent ? (percent - 24) / stepCount : 0
+                    valueText: percent ? percent + "%" : "Auto"
+                    onMoved: v => {
+                        const step = Math.round(v * stepCount);
+                        Preferences.setOpencodeButtonPercent(step ? 24 + step : 0);
+                    }
+                }
+            }
+
+            GroupLabel { text: "Panel features" }
+
+            GroupBox {
+                ToggleRow {
+                    icon: "keep"
+                    label: "Allow space reservation"
+                    sub: "When off, the panel floats over windows."
+                    checked: Preferences.opencodeReservation
+                    showSeparator: true
+                    onToggled: Preferences.opencodeReservation = !checked
+                }
+
+                ToggleRow {
+                    icon: "download"
+                    label: "Allow session export"
+                    checked: Preferences.opencodeExport
+                    onToggled: Preferences.opencodeExport = !checked
+                }
+            }
+
+            GhostButton {
+                Layout.alignment: Qt.AlignRight
+                Layout.topMargin: 12
+                text: "Reset panel to defaults"
+                onClicked: Preferences.resetOpencodePanel()
+            }
         }
     }
 

@@ -173,6 +173,7 @@ Rectangle {
 
     StyledText {
         id: loading
+        typeScale: PanelTheme.sidebarFont
         objectName: "loadingSessions"
         anchors.left: parent.left
         anchors.leftMargin: 16
@@ -219,6 +220,7 @@ Rectangle {
 
             StyledText {
                 id: headingText
+                typeScale: PanelTheme.sidebarFont
                 anchors {
                     left: parent.left
                     right: parent.right
@@ -257,7 +259,7 @@ Rectangle {
             onHoveringChanged: if (!hovering) tipShown = false
 
             width: ListView.view.width - 16
-            height: Math.max(30, Theme.font.roles.body.lineHeight + 10)
+            height: Math.max(30, PanelTheme.sidebarFont.roles.body.lineHeight + 10)
 
             Rectangle {
                 anchors.centerIn: mark
@@ -279,6 +281,7 @@ Rectangle {
 
             StyledText {
                 id: rowLabel
+                typeScale: PanelTheme.sidebarFont
                 anchors {
                     left: mark.right
                     right: parent.right
@@ -348,7 +351,8 @@ Rectangle {
             right: edge.left
             bottom: parent.bottom
         }
-        implicitHeight: Math.max(Math.ceil(parent.height / (GlobalStates.isLaptop ? 2 : 3)), upper.height + lower.height + 18 + Theme.ui.mainBarHairWidth)
+        readonly property real fraction: Preferences.opencodeButtonPercent / 100 || (GlobalStates.isLaptop ? 1/2 : 1/3)
+        implicitHeight: Math.max(Math.ceil(parent.height * fraction), upper.height + lower.height + 18 + Theme.ui.mainBarHairWidth)
         height: Math.max(0, Math.min(implicitHeight, parent.height - 84))
 
         Rectangle {
@@ -423,7 +427,9 @@ Rectangle {
                 }
 
                 ActionRow {
+                    objectName: "exportSession"
                     intent: "export"
+                    visible: Preferences.opencodeExport
                     enabled: !!root.session?.sessionID
                     onTriggered: Opencode.exportSession()
                 }
@@ -451,7 +457,7 @@ Rectangle {
             ActionRow {
                 objectName: "pinDock"
                 intent: Opencode.dockPinned ? "unpinDock" : "pinDock"
-                visible: !Opencode.detached
+                visible: Preferences.opencodeReservation && !Opencode.detached
                 onTriggered: Opencode.setDockPinned(!Opencode.dockPinned)
             }
 

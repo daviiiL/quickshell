@@ -385,6 +385,7 @@ Item {
 
         StyledText {
             id: who
+            typeScale: PanelTheme.chatFont
             objectName: root.deliveryStatus ? "pendingStatus" : ""
             x: root.padX + root.proseOffset
             y: root.padY
@@ -418,6 +419,7 @@ Item {
                     radius: Theme.ui.radius.sm
                     StyledText {
                         id: caption
+                        typeScale: PanelTheme.chatFont
                         objectName: "attachment-" + chip.index
                         anchors.centerIn: parent
                         role: "caption"
@@ -497,7 +499,7 @@ Item {
                 width: row.width
                 height: row.height
                 textFormat: TextEdit.PlainText
-                font: Theme.font.fonts.body
+                font: PanelTheme.chatFont.fonts.body
                 color: Colors.fgSurface
                 selectionColor: Colors.primary
                 selectedTextColor: Colors.fgPrimary

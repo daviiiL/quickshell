@@ -41,6 +41,7 @@ PanelButton {
         }
 
         StyledText {
+            typeScale: root.layoutPreset === PanelTheme.Rail ? PanelTheme.sidebarFont : Theme.font
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             role: root.metrics.role
@@ -51,6 +52,7 @@ PanelButton {
         }
 
         StyledText {
+            typeScale: root.layoutPreset === PanelTheme.Rail ? PanelTheme.sidebarFont : Theme.font
             visible: root.note !== ""
             Layout.maximumWidth: root.noteLimit
             role: "caption"

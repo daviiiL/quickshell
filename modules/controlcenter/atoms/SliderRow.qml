@@ -13,6 +13,8 @@ Item {
     required property string label
     property string sub: ""
     property real value: 0
+    property int stepCount: 0
+    readonly property int currentStep: Math.round(progress * stepCount)
     property bool available: true
     property bool showSeparator: false
     property int labelWidth: Math.round(130 * Theme.font.rem / 14)
@@ -60,6 +62,16 @@ Item {
                 role: "caption"
                 text: root.sub
             }
+        }
+
+        CloseButton {
+            visible: root.stepCount > 0
+            enabled: root.available && root.currentStep > 0
+            opacity: enabled ? 1 : 0.35
+            icon: "remove"
+            outlined: true
+            Accessible.name: "Decrease " + root.label
+            onActivated: root.moved((root.currentStep - 1) / root.stepCount)
         }
 
         Item {
@@ -115,6 +127,16 @@ Item {
                 onPressed: mouse => { if (root.available) root.commit(mouse.x) }
                 onPositionChanged: mouse => { if (root.available && pressed) root.commit(mouse.x) }
             }
+        }
+
+        CloseButton {
+            visible: root.stepCount > 0
+            enabled: root.available && root.currentStep < root.stepCount
+            opacity: enabled ? 1 : 0.35
+            icon: "add"
+            outlined: true
+            Accessible.name: "Increase " + root.label
+            onActivated: root.moved((root.currentStep + 1) / root.stepCount)
         }
 
         StyledText {

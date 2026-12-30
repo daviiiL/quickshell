@@ -10,15 +10,16 @@ Text {
     property bool caps: false
     property bool tooltipWhenTruncated: true
 
-    readonly property string resolvedRole: Theme.font.roles[role] !== undefined ? role : "body"
-    readonly property var roleMetrics: Theme.font.roles[resolvedRole]
-    readonly property font roleFont: Theme.font.fonts[resolvedRole]
+    property var typeScale: Theme.font
+    readonly property string resolvedRole: typeScale.roles[role] !== undefined ? role : "body"
+    readonly property var roleMetrics: typeScale.roles[resolvedRole]
+    readonly property font roleFont: typeScale.fonts[resolvedRole]
 
     property bool _completed: false
     onRoleChanged: if (_completed) checkRole()
     Component.onCompleted: { _completed = true; checkRole(); measureNaturalLine(); }
     function checkRole(): void {
-        if (Theme.font.roles[role] === undefined)
+        if (typeScale.roles[role] === undefined)
             console.warn("[StyledText] unknown role", role);
     }
 
@@ -26,7 +27,7 @@ Text {
     font.pixelSize: root.roleFont.pixelSize
     font.weight: root.roleFont.weight
     font.letterSpacing: root.caps
-        ? Math.round(TS.CAPS_TRACK_PX * Theme.font.rem / TS.REM_BASE * 100) / 100
+        ? Math.round(TS.CAPS_TRACK_PX * root.typeScale.rem / TS.REM_BASE * 100) / 100
         : root.roleFont.letterSpacing
     font.capitalization: root.caps ? Font.AllUppercase : Font.MixedCase
     readonly property bool _richFlow: root.textFormat === Text.RichText || root.textFormat === Text.MarkdownText

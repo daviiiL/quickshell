@@ -17,7 +17,7 @@ TextEdit {
     property int wrap: TextEdit.Wrap
     property bool ready: false
     readonly property bool canRender: ready && !!style && (wrap === TextEdit.NoWrap || width > 0)
-    readonly property var roleMetrics: Theme.font.roles[role] ?? Theme.font.roles.body
+    readonly property var roleMetrics: PanelTheme.chatFont.roles[role] ?? PanelTheme.chatFont.roles.body
 
     readonly property bool heavy: block.text.length >= 1500 || !!block.cell
     readonly property bool rule: block.kind === "prose" && !block.cell && Markdown.isRule(block.text)
@@ -119,7 +119,7 @@ TextEdit {
     Binding on font {
         when: root.visible
         restoreMode: Binding.RestoreNone
-        value: root.expanded ? Theme.font.readingBody : Theme.font.fonts[root.role] ?? Theme.font.fonts.body
+        value: root.expanded ? PanelTheme.chatFont.readingBody : PanelTheme.chatFont.fonts[root.role] ?? PanelTheme.chatFont.fonts.body
     }
     textFormat: TextEdit.RichText
     text: root.canRender ? Markdown.renderPart(root.block, root.style) : ""

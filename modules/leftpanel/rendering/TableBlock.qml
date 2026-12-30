@@ -13,7 +13,7 @@ Item {
 
     required property var block
     readonly property var cells: block.columns
-    readonly property int inset: TS.scale(14, Theme.font.rem)
+    readonly property int inset: TS.scale(14, PanelTheme.chatFont.rem)
     readonly property int rowHeight: PanelTheme.reading.cell.lineHeight
     readonly property int headerHeight: cells[0].lines.length * rowHeight
     readonly property int shift: Math.round((rowHeight - metrics.height) / 2)
@@ -28,7 +28,7 @@ Item {
 
     FontMetrics {
         id: metrics
-        font: Theme.font.fonts.body
+        font: PanelTheme.chatFont.fonts.body
     }
 
     Rectangle {
@@ -97,7 +97,7 @@ Item {
             x: root.inset
             y: -root.shift
             width: Math.max(implicitWidth, flick.width - 2 * root.inset)
-            columnSpacing: TS.scale(28, Theme.font.rem)
+            columnSpacing: TS.scale(28, PanelTheme.chatFont.rem)
             rowSpacing: 1
 
             Repeater {

@@ -31,6 +31,13 @@ Singleton {
 
     property string opencodeDefaultModel: ""
     property string opencodeDefaultDir: ""
+    readonly property int opencodeChatOffset: clampFontOffset(defaultAdapter.opencodeChatOffset)
+    readonly property int opencodeSidebarOffset: clampFontOffset(defaultAdapter.opencodeSidebarOffset)
+    readonly property int opencodeComposerOffset: clampFontOffset(defaultAdapter.opencodeComposerOffset)
+    readonly property int opencodeButtonPercent: defaultAdapter.opencodeButtonPercent === 0 ? 0
+        : Math.max(25, Math.min(60, defaultAdapter.opencodeButtonPercent))
+    property alias opencodeReservation: defaultAdapter.opencodeReservation
+    property alias opencodeExport: defaultAdapter.opencodeExport
     readonly property string homeDir: Quickshell.env("HOME")
     readonly property string preferenceCacheFile: root.homeDir + "/.cache/quickshell_preferences.json"
     readonly property string defaultWallpaperPath: Quickshell.shellPath("assets/default_paper.jpg")
@@ -110,6 +117,34 @@ Singleton {
         defaultAdapter.opencodeDefaultDir = s;
     }
 
+    function setOpencodeChatOffset(value: real): void {
+        defaultAdapter.opencodeChatOffset = clampFontOffset(value);
+    }
+
+    function setOpencodeSidebarOffset(value: real): void {
+        defaultAdapter.opencodeSidebarOffset = clampFontOffset(value);
+    }
+
+    function setOpencodeComposerOffset(value: real): void {
+        defaultAdapter.opencodeComposerOffset = clampFontOffset(value);
+    }
+
+    function setOpencodeButtonPercent(value: int): void {
+        defaultAdapter.opencodeButtonPercent = value === 0 ? 0 : Math.max(25, Math.min(60, value));
+    }
+
+    function resetOpencodePanel(): void {
+        prefFileView.resettingPanel = true;
+        setOpencodeChatOffset(0);
+        setOpencodeSidebarOffset(0);
+        setOpencodeComposerOffset(0);
+        setOpencodeButtonPercent(0);
+        opencodeReservation = false;
+        opencodeExport = false;
+        prefFileView.resettingPanel = false;
+        prefFileView.save();
+    }
+
     function recordLaunch(appId: string): void {
         if (!appId)
             return;
@@ -160,6 +195,12 @@ Singleton {
 
         property string opencodeDefaultModel: ""
         property string opencodeDefaultDir: ""
+        property int opencodeChatOffset: 0
+        property int opencodeSidebarOffset: 0
+        property int opencodeComposerOffset: 0
+        property int opencodeButtonPercent: 0
+        property bool opencodeReservation: false
+        property bool opencodeExport: false
     }
 
     Io.Process {
@@ -173,11 +214,14 @@ Singleton {
         path: root.preferenceCacheFile
         adapter: defaultAdapter
 
-        onAdapterUpdated: {
-            if (root.isLoaded) {
-                this.writeAdapter();
-                tightenPrefs.running = true;
-            }
+        property bool resettingPanel: false
+        onAdapterUpdated: if (!resettingPanel) save()
+
+        function save(): void {
+            if (!root.isLoaded)
+                return;
+            prefFileView.writeAdapter();
+            tightenPrefs.running = true;
         }
 
         onLoaded: {
