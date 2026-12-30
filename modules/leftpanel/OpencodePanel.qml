@@ -37,6 +37,23 @@ FocusScope {
     readonly property bool chatActive: view === "chat" && !popupOpen
     readonly property var editOwner: ({ retired: false })
     readonly property bool acceptsEdits: Actions.canOfferEdit(activeFocus, visible && !!Window.window?.visible && Opencode.panelVisible, online, chatActive)
+    readonly property var reading: acceptsEdits && rendering && Window.active && log.visible ? Opencode.viewTarget : null
+    readonly property string unreadView: reading && reading.readIdle > (reading.viewedAt || 0)
+        ? reading.key + ":" + reading.readIdle : ""
+    onUnreadViewChanged: {
+        viewRetry.stop();
+        if (unreadView) Qt.callLater(root.reportView);
+    }
+
+    function reportView(): void {
+        if (unreadView) Opencode.acknowledgeView(() => viewRetry.restart());
+    }
+
+    Timer {
+        id: viewRetry
+        interval: 3000
+        onTriggered: root.reportView()
+    }
 
     signal closeRequested()
 
@@ -80,6 +97,10 @@ FocusScope {
         }
         if (root.effortOpen) {
             root.effortOpen = false;
+            return true;
+        }
+        if (aside.visible) {
+            aside.close();
             return true;
         }
         if (root.view === "chat" && root.online && root.session?.parentID && !prompt.shown) {
@@ -385,6 +406,17 @@ FocusScope {
             visible: log.shown && root.chatActive && !composer.matches.length && log.height >= height + 24
                 && !log.follow && !log.atYEnd && log.originY + log.contentHeight - log.contentY - log.height >= 160
             onTriggered: log.resume()
+        }
+
+        AsidePanel {
+            id: aside
+            anchors.bottom: overlay.bottom
+            anchors.left: overlay.left
+            anchors.right: overlay.right
+            anchors.margins: 10
+            height: Math.min(320, overlay.height - 20)
+            visible: !!item && root.chatActive && root.online && !prompt.visible && !composer.matches.length && height >= 90
+            onDismissed: root.focusComposer()
         }
 
         PermissionPrompt {

@@ -3,6 +3,7 @@ var EVENT_TYPES = [
     "session.created",
     "session.deleted",
     "session.renamed",
+    "session.viewed",
     "session.moved",
     "session.inbox.delivered",
     "session.inbox.enqueued",
@@ -1996,6 +1997,21 @@ function validActivity(info, id) {
     return clocks.some(function (field) { return Number.isFinite(info.time[field]); }) && clocks.every(function (field) {
         return info.time[field] == null || Number.isFinite(info.time[field]);
     });
+}
+
+function observeRead(s, time) {
+    const idle = Number.isSafeInteger(time?.idle) ? time.idle : 0;
+    const viewed = Number.isSafeInteger(time?.viewed) ? time.viewed : 0;
+    if (idle <= (s.readIdle || 0) && viewed <= (s.viewedAt || 0)) return s;
+    return Object.assign({}, s, {
+        readIdle: Math.max(s.readIdle || 0, idle),
+        viewedAt: Math.max(s.viewedAt || 0, viewed)
+    });
+}
+
+function isUnread(s) {
+    return s.readIdle > (s.viewedAt || 0) || (!!s.unseen &&
+        (!s.readIdle || s.unseenAfter >= s.readIdle || !!s.permission || !!s.form || isBusy(s.status)));
 }
 
 function observeActivity(s, time) {
@@ -4151,19 +4167,28 @@ function parseTab(entry, seen) {
         return { sessionID: entry.sessionID };
     }
     const draft = entry.draft;
-    if (!isObject(draft) || typeof draft.directory !== "string" || draft.directory.charAt(0) !== "/") return null;
+    if (!isObject(draft) || !validCwd(draft.directory)) return null;
     return { draft: { directory: draft.directory, model: typeof draft.model === "string" ? draft.model : "" } };
 }
 
-function parseState(text) {
-    const empty = { active: 0, detached: false, pinned: true, tabs: [] };
+function validCwd(path) {
+    return typeof path === "string" && path.startsWith("/") && !path.includes("\0");
+}
+
+function parseState(text, strictLegacy) {
     let raw;
     try {
         raw = JSON.parse(text);
     } catch (e) {
-        return empty;
+        return null;
     }
-    if (!isObject(raw) || raw.version !== 1 || !Array.isArray(raw.tabs)) return empty;
+    if (!isObject(raw)) return null;
+    if (raw.version === 2) {
+        if (!isObject(raw.cwd) || !Object.keys(raw.cwd).every(path =>
+            validCwd(path) && Number.isSafeInteger(raw.cwd[path]) && raw.cwd[path] >= 0)) return null;
+        return { version: 2, cwd: raw.cwd };
+    }
+    if (raw.version !== 1 || !Array.isArray(raw.tabs)) return null;
     const seen = {}, tabs = [];
     let active = 0;
     raw.tabs.forEach(function (entry, i) {
@@ -4172,19 +4197,46 @@ function parseState(text) {
         if (i === raw.active) active = tabs.length;
         tabs.push(tab);
     });
+    if (strictLegacy && tabs.length !== raw.tabs.length) return null;
     return { active: active, detached: raw.detached === true, pinned: raw.pinned !== false, tabs: tabs };
 }
 
-function serializeState(sessions, active, detached, pinned) {
-    return JSON.stringify({
-        version: 1,
-        active: active,
-        detached: !!detached,
-        pinned: pinned !== false,
-        tabs: sessions.map(function (s) {
-            return s.sessionID ? { sessionID: s.sessionID } : { draft: { directory: s.directory, model: s.model } };
-        }),
+function migrateCwds(legacy, metadata, now) {
+    const cwd = {};
+    legacy.tabs.forEach((tab, index) => {
+        const info = metadata[tab.sessionID];
+        if (tab.sessionID && (!validActivity(info, tab.sessionID) || info.parentID != null)) return;
+        const path = tab.draft ? tab.draft.directory : info.location?.directory;
+        if (validCwd(path)) cwd[path] = index === legacy.active ? now : cwd[path] || 0;
     });
+    return cwd;
+}
+
+function serializeState(cwd) {
+    return JSON.stringify({ version: 2, cwd });
+}
+
+function stateCommand(path, next, expected) {
+    return ["sh", "-ec", `
+        umask 077
+        mkdir -p "$(dirname "$1")"
+        exec 9>>"$1.lock"
+        flock -x 9
+        test ! -L "$1"
+        if test -n "$3"; then
+            test -f "$1"
+            printf %s "$3" | cmp -s - "$1"
+            if test "$4" = legacy; then
+                ln "$1" "$1.v1.bak" || cmp -s "$1" "$1.v1.bak"
+            fi
+        else
+            test ! -e "$1"
+        fi
+        tmp=$(mktemp "$1.XXXXXX")
+        trap 'rm -f "$tmp"' EXIT
+        printf %s "$2" > "$tmp"
+        mv -f "$tmp" "$1"
+    `, "sh", path, next, expected, parseState(expected)?.tabs ? "legacy" : "current"];
 }
 
 function isRawID(id) {
@@ -4755,7 +4807,7 @@ if (typeof module !== "undefined") {
         STARTING_MS, isRelayed, isTurnEnd, isBusy, canResendQueued, indexOfKey, startingLive, expiredStarting, observeActivity, reconcile, pendingTargets,
         applyPending, removeEntry, markUnseen, sendFailed, freshCreation, loadFailed, mergeHistory, stopTargets, pruneParents, hasVariant,
         fromHistory, toolSummary, groupModels, resolveModel, recentDirs, groupSessions, normalizeDir, shortDir,
-        sessionLabel, contextSummary, parseState, serializeState, exportFileName, isServerID, serverMessageID, copySource,
+        sessionLabel, contextSummary, parseState, serializeState, migrateCwds, stateCommand, validCwd, exportFileName, isServerID, serverMessageID, copySource,
         messageIndex, actionPlan, menuItems, truncateBefore, menuPlacement, permissionOf, asksOf, askedInto, revertOf,
         pruneAnswered, targetID, attachmentCount, revertStageBody, revertNext, statusReason, forkLanding, sessionPath,
         permissionPath, editInsertion, menuStep, sendBlock, visible, permissionView, askerLabel, cardButtons, pressCounts,

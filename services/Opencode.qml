@@ -22,17 +22,52 @@ Singleton {
     readonly property bool online: panelVisible && connection === "online"
 
     property var sessions: []
+    readonly property var _selectedDirs: Object.keys(_cwds).sort((a,b) => _cwds[b] - _cwds[a])
+    readonly property var railSessions: {
+        const waiting = new Map();
+        for (const s of sessions) {
+            if (!s.permission && !s.form)
+                continue;
+            const id = _rootID(s);
+            if (id && (id === s.sessionID || !waiting.has(id)))
+                waiting.set(id,s.key);
+        }
+        return _railRoots.map(s => waiting.has(s.sessionID)
+            ? Object.assign({},s,{ attentionKey: waiting.get(s.sessionID) }) : s);
+    }
+    readonly property var _railRoots: {
+        if (!sharedTabs.snapshot || _migrating)
+            return sessions.filter(s => !s.restoring && !s.parentID && !parents[s.sessionID]);
+        const list = [];
+        const loaded = new Map(sessions.filter(s => s.sessionID).map(s => [s.sessionID,s]));
+        for (const bucket of _selectedDirs) {
+            for (const entry of _bucketTabs(bucket)) {
+                const s = loaded.get(entry.sessionID);
+                if (s && !s.restoring && !s.parentID && !parents[s.sessionID]) {
+                    list.push(Object.assign({}, s, { bucket, title: s.title || entry.title || "" }));
+                    loaded.delete(entry.sessionID);
+                }
+            }
+            for (const s of sessions)
+                if (!s.sessionID && s.directory === bucket)
+                    list.push(Object.assign({}, s, { bucket }));
+        }
+        return list;
+    }
     readonly property int activeIndex: P.indexOfKey(sessions, _activeKey)
     readonly property var activeSession: sessions[activeIndex] ?? null
+    readonly property var viewTarget: online && !_syncing && !_recovery && !loadingHistory && activeSession?.confirmed
+        && !activeSession.refreshFailed && activeSession.sessionID && !activeSession.parentID && !parents[activeSession.sessionID]
+        ? activeSession : null
+    property var _viewRequests: ({})
     readonly property bool loadingHistory: {
         const load = _messageLoads[activeSession?.sessionID];
         return online && !!load?.open && !load.earlier;
     }
     readonly property bool anyBusy: sessions.some(s => P.isBusy(s.status))
     readonly property bool attention: sessions.some(s => !!(s.permission || s.form))
-    property bool detached: false
-    property bool _dockPinned: true
-    readonly property bool dockPinned: Preferences.opencodeReservation && _dockPinned
+    readonly property bool detached: Preferences.opencodeDetached
+    readonly property bool dockPinned: Preferences.opencodeReservation && Preferences.opencodeDockPinned
     property var models: []
     property var recentDirs: []
     property var history: []
@@ -60,6 +95,8 @@ Singleton {
     property var _historyRaw: []
     property string _historyDirectory: ""
     property var _openingSessions: Object.create(null)
+    property var _historyOpen: null
+    property var _missingTabs: new Set()
     property var _doneUnseen: ({})
     property var _touched: ({})
     property var _statusAccepted: ({})
@@ -86,8 +123,14 @@ Singleton {
     readonly property bool compacting: online && !!activeSession && !activeSession.permission && !activeSession.form
         && (activeSession.status === "compacting" || ((activeSession.status === "idle" || activeSession.status === "thinking")
             && !!_compactAsked && _compactAsked === activeSession.sessionID))
-    onOnlineChanged: if (!online) _compactAsked = ""
+    property var _deleteRequest: null
+    readonly property string deletionFormID: _deleteRequest?.form || ""
+    onOnlineChanged: if (!online) {
+        _compactAsked = "";
+        _deleteRequest = null;
+    }
     on_ActiveKeyChanged: {
+        _deleteRequest = null;
         _reasoningPart = "";
         _compactAsked = "";
     }
@@ -114,6 +157,21 @@ Singleton {
     property int _historyGen: 0
     property var _historyCancel: null
     property bool _stateLoaded: false
+    property var _cwds: ({})
+    property int _initialDraftKey: 0
+    property var _pendingTabs: ({})
+    property bool _migrating: false
+    readonly property bool _panelConfirmed: Preferences.opencodePanelConfirmed
+    readonly property bool _preferencesReady: Preferences.isLoaded
+    on_PreferencesReadyChanged: Qt.callLater(root._migratePreferences)
+    on_PanelConfirmedChanged: {
+        if (_panelConfirmed && _legacyState && !_migrating)
+            _finishMigration();
+    }
+    property var _legacyState: null
+    property var _migrationHidden: new Set()
+    property double _migrationStarted: 0
+    property var _migrationInfo: ({})
     property string _desiredState: ""
     property string _writingState: ""
     property string _savedState: ""
@@ -172,6 +230,9 @@ Singleton {
         id: link
         wanted: root.wanted
         onGenerationChanged: {
+            root._pendingAsides.clear();
+            root._asides = root._asides.map(item => item.pending
+                ? Object.assign({}, item, {pending:false, error:"Side question interrupted"}) : item);
             root._reasoningPart = "";
             root._abandonRecovery();
             actions.invalidate();
@@ -181,6 +242,7 @@ Singleton {
             root._idle = {};
             root._syncActivity = null;
             root._metadata = {};
+            root._viewRequests = {};
             root._syncing = false;
             metadataWait.stop();
             metadataRetry.stop();
@@ -254,7 +316,8 @@ Singleton {
         onCheckedHistory: (sessionID, messages) => root._showActionHistory(sessionID, messages)
         onCompose: (sessionID, text, context, refresh) => root._actionResult(sessionID, text, context, false, refresh)
         onResend: (sessionID, text, context) => root._actionResult(sessionID, text, context, true, true)
-        onForked: (info, background) => root._addSession(info, background)
+        forkBucket: id => root._bucket(root._rootID(root._tab(id)))
+        onForked: (info, background, sourceID, bucket) => root._landFork(info, background, bucket)
     }
 
     Pending {
@@ -316,6 +379,195 @@ Singleton {
         return dir.ok ? dir.path : home;
     }
 
+    function _bucketTabs(path: string): var {
+        return sharedTabs.snapshot?.cwd?.[path]?.tabs || [];
+    }
+
+    function _bucket(id: string): string {
+        if (!id || !sharedTabs.snapshot || _migrating)
+            return "";
+        return _selectedDirs.find(path => _bucketTabs(path).some(entry => entry.sessionID === id)) || "";
+    }
+
+    function _rootID(s: var): string {
+        return s?.sessionID ? P.rootSession(parents[s.sessionID] || s.parentID || s.sessionID, parents) : "";
+    }
+
+    function _selectDirectory(path: string): void {
+        const added = !(path in _cwds);
+        _visit(path);
+        if (added)
+            _reconcileTabs();
+    }
+
+    function _registerTab(s: var, path: string, focus: bool, created = false): void {
+        if (!s?.sessionID || s.parentID || parents[s.sessionID])
+            return;
+        const cwd = _bucket(s.sessionID) || path || s.bucket || s.directory;
+        if (s.restoring) {
+            _pendingTabs[s.sessionID] = { key:s.key, cwd, focus, created };
+            return;
+        }
+        delete _pendingTabs[s.sessionID];
+        if (!cwd || (!focus && !created && !(cwd in _cwds)))
+            return;
+        if (focus || !(cwd in _cwds))
+            _selectDirectory(cwd);
+        if (!sharedTabs.snapshot || _migrating) {
+            _pendingTabs[s.sessionID] = { key:s.key, cwd, focus:false, created:false };
+            return;
+        }
+        if (!_bucket(s.sessionID)) {
+            const change = { op: "open", cwd, sessionID: s.sessionID };
+            if (s.title)
+                change.title = s.title;
+            sharedTabs.mutate(change);
+        }
+    }
+
+    function _changeTab(id: string, op: string, title = ""): void {
+        if (op === "close")
+            delete _pendingTabs[id];
+        const cwd = _bucket(id);
+        if (!cwd || parents[id] || _tab(id)?.parentID)
+            return;
+        if (op === "close") {
+            const buckets = _selectedDirs.filter(path => _bucketTabs(path).some(t => t.sessionID === id));
+            for (const path of buckets)
+                sharedTabs.mutate({ op, cwd: path, sessionID: id });
+            return;
+        }
+        const change = { op, cwd, sessionID: id };
+        if (op === "rename") {
+            if (!title || _bucketTabs(cwd).some(t => t.sessionID === id && t.title === title))
+                return;
+            change.title = title;
+        }
+        sharedTabs.mutate(change);
+    }
+
+    function hideDirectory(path: string): void {
+        for (const id in _pendingTabs)
+            if (_pendingTabs[id].cwd === path)
+                delete _pendingTabs[id];
+        if (_legacyState)
+            _migrationHidden.add(path);
+        for (const key in _creating)
+            if (_creating[key].directory === path)
+                _creating[key].hidden = true;
+        for (const id in _openingSessions) {
+            const opening = _openingSessions[id];
+            if (opening.bucket === path || opening.history === path)
+                delete _openingSessions[id];
+        }
+        const next = Object.assign({}, _cwds);
+        delete next[path];
+        _cwds = next;
+        _persist();
+        _reconcileTabs();
+    }
+
+    function _reconcileTabs(): void {
+        if (!_stateLoaded || _migrating || !sharedTabs.snapshot)
+            return;
+        for (const id in _pendingTabs) {
+            const intent = _pendingTabs[id];
+            const tab = _tab(id);
+            if (tab?.key === intent.key && tab.restoring)
+                continue;
+            delete _pendingTabs[id];
+            if (tab?.key === intent.key)
+                _registerTab(tab, intent.cwd, intent.focus, intent.created);
+        }
+        for (const s of sessions) {
+            if (s.bucket && s.restoring && s.key !== _activeKey && !_bucket(s.sessionID)
+                    && !s.executing && !P.isBusy(s.status) && !s.permission && !s.form && !_sending[s.sessionID] && !acting[s.sessionID])
+                _removeAt(_indexOf(s.sessionID), false);
+        }
+        const loaded = new Set(sessions.map(s => s.sessionID));
+        const added = [];
+        for (const bucket of _selectedDirs) {
+            for (const entry of _bucketTabs(bucket)) {
+                const id = entry.sessionID;
+                if (!P.isSessionID(id) || loaded.has(id) || parents[id] || _missingTabs.has(id))
+                    continue;
+                loaded.add(id);
+                added.push(Object.assign(_live(id,null), { bucket, title: entry.title || "" }));
+            }
+        }
+        if (added.length) {
+            pending.resetStrangers();
+            sessions = sessions.concat(added);
+        }
+        _selectStartupRoot();
+        if (!activeSession) {
+            const first = railSessions[0];
+            if (!first)
+                sessions = sessions.concat([_draft(_selectedDirs[0] || _defaultDir(), "")]);
+            _activeKey = (first || sessions[sessions.length - 1]).key;
+            _activated(online, true);
+        } else
+            _refreshHistory();
+        if (!online || !added.length)
+            return;
+        added.forEach(tab => _restoreTab(tab));
+        if (!_syncing)
+            pending.refresh(true);
+    }
+
+    function _selectStartupRoot(): void {
+        if (!_initialDraftKey || !sharedTabs.snapshot)
+            return;
+        const initial = activeSession;
+        if (initial?.key === _initialDraftKey && initial.status === "draft" && !initial.messages.length
+                && !initial.draftFailures && !_edits["draft:" + initial.key]) {
+            for (const path of _selectedDirs) {
+                for (const entry of _bucketTabs(path)) {
+                    const tab = _tab(entry.sessionID);
+                    if (!tab || tab.parentID || parents[tab.sessionID])
+                        continue;
+                    if (tab.restoring) {
+                        if (tab.restoreFailed)
+                            continue;
+                        return;
+                    }
+                    _initialDraftKey = 0;
+                    _activeKey = tab.key;
+                    sessions = sessions.filter(s => s.key !== initial.key);
+                    _activated(online,true);
+                    return;
+                }
+            }
+        }
+        _initialDraftKey = 0;
+    }
+
+    function _restoreTab(tab: var): void {
+        const id = tab.sessionID;
+        actions.check(id, (ok, data, status) => {
+            if (!_owns(id,tab.key))
+                return;
+            if (status === 404 || status === 400) {
+                _missingTabs.add(id);
+                _removeAt(_indexOf(id),true);
+                _selectStartupRoot();
+                return;
+            }
+            if (ok) {
+                const current = _tab(id);
+                const fields = _infoFields(data,current);
+                if (current.title !== tab.title)
+                    delete fields.title;
+                _patch(id,Object.assign(fields,{ restoring: false }));
+                _refreshHistory();
+                if (_pendingTabs[id])
+                    _reconcileTabs();
+            } else
+                _patch(id,{ restoreFailed:true });
+            _selectStartupRoot();
+        });
+    }
+
     function _resolveModel(ref: string): string {
         return P.resolveModel(ref, _apiModels, null) || P.resolveModel(Preferences.opencodeDefaultModel, _apiModels, _serverDefault);
     }
@@ -327,7 +579,7 @@ Singleton {
 
     function _live(sessionID: string, info: var): var {
         const s = Object.assign(P.newSession(_directoryOf(info), ""), { key: ++_keySeq, sessionID: sessionID, status: "idle", restoring: !info });
-        return info ? P.observeActivity(Object.assign(s, _infoFields(info, s), { revert: P.revertOf(info) }), info.time) : s;
+        return info ? P.observeActivity(Object.assign(P.observeRead(s, info.time), _infoFields(info, s), { revert: P.revertOf(info) }), info.time) : s;
     }
 
     function _directoryOf(info: var): string {
@@ -365,72 +617,173 @@ Singleton {
     }
 
     function _loadState(): void {
-        const state = P.parseState(stateFile.text());
-        const list = state.tabs.map(tab => tab.sessionID ? _live(tab.sessionID, null) : _draft(tab.draft.directory, tab.draft.model));
+        _pendingTabs = {};
+        _missingTabs.clear();
+        _migrationHidden.clear();
+        _asides = [];
+        _stateLoaded = false;
+        _savedState = stateFile.text();
+        const state = P.parseState(_savedState, true);
+        _legacyState = state?.tabs ? state : null;
+        _migrating = !!_legacyState;
+        _migrationStarted = _migrating ? Date.now() : 0;
+        _migrationInfo = {};
+        _cwds = state?.cwd || {};
+        _desiredState = P.serializeState(_cwds);
+        const list = (state?.tabs || []).map(tab => tab.sessionID ? _live(tab.sessionID, null) : _draft(tab.draft.directory, tab.draft.model));
         if (!list.length)
-            list.push(_draft(_defaultDir(), ""));
-        detached = state.detached;
-        _dockPinned = state.pinned;
-        const first = list[Math.min(state.active, list.length - 1)];
+            list.push(_draft(_selectedDirs[0] || _defaultDir(), ""));
+        _migratePreferences();
+        const first = list[state?.active || 0];
+        _initialDraftKey = state?.version === 2 ? first.key : 0;
         first.lastViewed = ++_viewSeq;
         sessions = list;
         _activeKey = first.key;
-        _stateLoaded = true;
-        if (panelVisible)
+        _stateLoaded = !!state || !_savedState;
+        if (_migrating && !state.tabs.some(tab => tab.sessionID))
+            _finishMigration();
+        else if (!_migrating)
+            _reconcileTabs();
+    }
+
+    function _migratePreferences(): void {
+        if (!_preferencesReady || !_legacyState || Preferences.opencodePanelMigrated)
+            return;
+        Preferences.opencodePanelMigrated = true;
+        Preferences.opencodeDetached = _legacyState.detached;
+        Preferences.opencodeDockPinned = _legacyState.pinned;
+    }
+
+    function _recordMigration(id: string, data: var, status: int): void {
+        if (!_legacyState || !_legacyState.tabs.some(tab => tab.sessionID === id))
+            return;
+        if (status === 400 || status === 404)
+            _migrationInfo[id] = null;
+        else if (P.validActivity(data, id)) {
+            if (parents[id] || _session(id)?.parentID || P.isSessionID(data.parentID))
+                _migrationInfo[id] = null;
+            else if (data.parentID == null && P.validCwd(data.location?.directory))
+                _migrationInfo[id] = data;
+        }
+    }
+
+    function _finishMigration(): void {
+        if (!_legacyState)
+            return;
+        const migrated = P.migrateCwds(_legacyState, _migrationInfo, _migrationStarted);
+        for (const path of _migrationHidden)
+            delete migrated[path];
+        _cwds = Object.assign(migrated, _cwds);
+        _migrating = false;
+        if (_panelConfirmed && !_legacyState.tabs.some(tab => tab.sessionID && _migrationInfo[tab.sessionID] === undefined)) {
+            _legacyState = null;
+            _migrationInfo = {};
             _persist();
+        }
+        _reconcileTabs();
+    }
+
+    function _visit(directory: string): void {
+        if (!P.validCwd(directory))
+            return;
+        const next = Object.assign({}, _cwds);
+        const now = Math.max(Date.now(), _migrationStarted + 1);
+        const latest = _selectedDirs[0];
+        if (next[latest] === Number.MAX_SAFE_INTEGER)
+            _selectedDirs.forEach((path, index) => next[path] = Math.min(next[path], now - index - 1));
+        next[directory] = Math.max(now, (next[latest] || 0) + 1);
+        _cwds = next;
+        _persist();
     }
 
     function _persist(): void {
-        if (!_stateLoaded)
+        if (!_stateLoaded || _legacyState)
             return;
-        _desiredState = P.serializeState(sessions, activeIndex, detached, _dockPinned);
+        _desiredState = P.serializeState(_cwds);
         _writeState();
     }
 
     function _writeState(): void {
-        if (!panelVisible || _writingState || _desiredState === _savedState)
+        if (!_stateLoaded || _legacyState || _writingState || _desiredState === _savedState)
             return;
         _writingState = _desiredState;
-        stateWriter.command = ["sh", "-c", 'umask 077; mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1.tmp" && mv -f "$1.tmp" "$1"', "sh", _statePath, _writingState];
+        stateWriter.command = P.stateCommand(_statePath, _writingState, _savedState);
         stateWriter.running = true;
     }
 
+    function _refreshHistory(): void {
+        const open = new Set(railSessions.map(s => s.sessionID));
+        history = _historyRaw.map(h => Object.assign({}, h, { open: open.has(h.sessionID) }));
+    }
+
     function _listChanged(): void {
-        history = _historyRaw.map(h => Object.assign({}, h, { open: _indexOf(h.sessionID) >= 0 }));
+        _refreshHistory();
         _persist();
     }
 
-    function _removeAt(index: int, load: bool): void {
-        const held = _deferred[0]?.key === sessions[index].key ? _deferred : null;
-        if (held) {
+    function _removeAt(index: int, load: bool, replacement = null): void {
+        const held = _deferred[0]?.key === (replacement ? _activeKey : sessions[index].key) ? _deferred : null;
+        if (held)
             _deferred = [];
-            sessions = sessions.concat([_draft(sessions[index].directory, "")]);
-        } else if (sessions.length === 1)
-            sessions = sessions.concat([_draft(_defaultDir(), "")]);
-        const r = P.removeEntry(sessions, index, _activeKey);
-        const id = r.gone.sessionID;
-        actions.forget(id);
-        _cancelMessages(id);
-        P.invalidateTextGenerations(r.gone);
-        delete _edits[id];
-        delete _edits["draft:" + r.gone.key];
-        [_doneUnseen, _touched, _statusAccepted, _usageReads, _idle, _reload, _starting, _observations, _promptTurns].forEach(map => delete map[id]);
-        if (_sending[id])
-            _sending[id].items.forEach(item => { item.owner = null; item.text = ""; });
-        _retireCreation(r.gone.key);
-        _activeKey = held ? r.sessions[r.sessions.length - 1].key : r.activeKey;
+        const keep = tab => tab.sessionID && (_edits[tab.sessionID]?.length || _sending[tab.sessionID]
+            || (_recovery?.key === tab.key && _recovery.unconfirmed?.length));
+        const retain = replacement && keep(sessions[index]);
+        const r = retain ? { sessions: sessions.slice(), gone: sessions[index] } : P.removeEntry(sessions, index, _activeKey);
+        const removed = retain ? [] : [r.gone];
+        if (replacement) {
+            r.sessions.splice(index, 0, replacement);
+            if (r.gone.sessionID) {
+                const branch = new Set(pending._branch(r.gone.sessionID));
+                for (const id of branch)
+                    delete _openingSessions[id];
+                r.sessions = r.sessions.filter(tab => {
+                    if (!branch.has(tab.sessionID) || keep(tab))
+                        return true;
+                    P.retireTextGenerations(tab);
+                    removed.push(tab);
+                    return false;
+                });
+            }
+            r.activeKey = replacement.key;
+            _livePart = "";
+        } else if (!held && r.wasActive && sharedTabs.snapshot && !_migrating) {
+            const next = railSessions.find(s => s.key !== r.gone.key);
+            r.activeKey = next?.key || 0;
+        }
+        if (!replacement && (held || !r.sessions.length || !r.activeKey)) {
+            const draft = _draft(held ? r.gone.directory : _selectedDirs[0] || _defaultDir(), "");
+            r.sessions.push(draft);
+            r.activeKey = draft.key;
+        }
+        for (const tab of removed) {
+            const id = tab.sessionID;
+            _asides = _asides.filter(item => item.key !== tab.key);
+            actions.forget(id);
+            _cancelMessages(id);
+            P.invalidateTextGenerations(tab);
+            delete _edits[id];
+            delete _edits["draft:" + tab.key];
+            [_doneUnseen, _touched, _statusAccepted, _usageReads, _idle, _reload, _starting, _observations, _promptTurns].forEach(map => delete map[id]);
+            if (_sending[id])
+                _sending[id].items.forEach(item => { item.owner = null; item.text = ""; });
+            _retireCreation(tab.key);
+        }
+        _activeKey = r.activeKey;
         sessions = r.sessions;
         if (held)
             _restoreFiles("draft:" + _activeKey, held);
-        if (r.wasActive)
+        if (r.wasActive || replacement)
             _activated(load, false);
         else
             _listChanged();
-        if (_metadata[id]?.tab.key === r.gone.key)
-            _metadata[id].finish();
+        for (const tab of removed)
+            if (_metadata[tab.sessionID]?.tab.key === tab.key)
+                _metadata[tab.sessionID].finish();
     }
 
     function _removeByID(sessionID: string, load: bool): void {
+        delete _openingSessions[sessionID];
+        _changeTab(sessionID, "close");
         const i = _indexOf(sessionID);
         if (i >= 0)
             _removeAt(i, load);
@@ -494,6 +847,7 @@ Singleton {
     }
 
     function _activated(load: bool, checked: bool, switched = false): void {
+        _historyOpen = null;
         if ((_recovery && _recovery.key !== _activeKey) || (_deferred.length && _deferred[0].key !== _activeKey))
             _abandonRecovery();
         _displayDeliveries = null;
@@ -533,6 +887,8 @@ Singleton {
     }
 
     function _sync(): void {
+        const retryMissing = _missingTabs.size > 0;
+        _missingTabs.clear();
         _syncing = true;
         for (const id in _observations)
             _settleTurn(id);
@@ -548,6 +904,8 @@ Singleton {
         refreshLists();
         const tabs = sessions.filter(s => s.sessionID);
         const batch = _metadata = {};
+        const legacy = _legacyState;
+        const missing = legacy?.tabs.filter(tab => tab.sessionID && _migrationInfo[tab.sessionID] === undefined && _indexOf(tab.sessionID) < 0) || [];
         _syncActivity = null;
         metadataRetry.stop();
         metadataWait.restart();
@@ -555,7 +913,21 @@ Singleton {
             metadataWait.stop();
             metadataRetry.stop();
             _syncActivity = activity;
+            if (_legacyState)
+                _finishMigration();
+            else if (retryMissing || _initialDraftKey || Object.keys(_pendingTabs).length)
+                _reconcileTabs();
             pending.refresh(true);
+            for (const tab of missing) {
+                const id = tab.sessionID;
+                Api.read(link, Api.sessionPath(id), (ok, data, status) => {
+                    if (!online || _metadata !== batch || _legacyState !== legacy)
+                        return;
+                    _recordMigration(id, ok ? data : null, status);
+                    if (_migrationInfo[id] !== undefined)
+                        _finishMigration();
+                });
+            }
         };
         tabs.forEach(tab => {
             const id = tab.sessionID;
@@ -590,9 +962,11 @@ Singleton {
                 return;
             }
             if (status === 404 || status === 400) {
+                _missingTabs.add(id);
+                _recordMigration(id, null, status);
                 if (status === 404 && activeSession?.key === tab.key)
                     toast("Sorry, this session has been deleted.");
-                _removeByID(id, false);
+                _removeAt(i, false);
                 return;
             }
             if (!ok || !P.validActivity(data, id)) {
@@ -605,6 +979,7 @@ Singleton {
                 return;
             }
             const current = sessions[i];
+            _recordMigration(id, data, status);
             const fields = _infoFields(data, current);
             for (const name in fields)
                 if (current[name] !== tab[name])
@@ -612,6 +987,8 @@ Singleton {
             if (entry.mark === _touched[id])
                 entry.activity[id] = true;
             _put(i, Object.assign({}, current, fields, { restoring: false }));
+            if (current.restoring)
+                _refreshHistory();
             entry.finish();
         });
     }
@@ -1080,7 +1457,7 @@ Singleton {
             _historyCancel = null;
             if (!ok || !Array.isArray(data))
                 return;
-            _historyRaw = data.filter(s => s?.id && (!s.location?.directory || s.location.directory === dir.path))
+            _historyRaw = data.filter(s => s?.id && !s.parentID && (!s.location?.directory || s.location.directory === dir.path))
                 .map(s => ({ sessionID: s.id, title: s.title || "", updated: s.time?.updated || 0 }));
             _listChanged();
         }, current);
@@ -1122,7 +1499,31 @@ Singleton {
         return _observations[id] || (_observations[id] = { busyAt: 0, idleAt: 0, claimed: 0 });
     }
 
+    function _observeRead(id: string, time: var): void {
+        const i = _indexOf(id);
+        if (i < 0) return;
+        const next = P.observeRead(sessions[i], time);
+        if (next !== sessions[i]) _put(i, next);
+    }
+
+    function acknowledgeView(retry: var): void {
+        const s = viewTarget;
+        if (!s || s.parentID || s.restoring || !(s.readIdle > (s.viewedAt || 0))) return;
+        const id = s.sessionID, idle = s.readIdle;
+        const prior = _viewRequests[id];
+        if (prior?.key === s.key && prior.idle === idle) return;
+        const request = _viewRequests[id] = {key:s.key, idle};
+        Api.view(link, id, idle, ok => {
+            if (_viewRequests[id] !== request) return;
+            delete _viewRequests[id];
+            if (!_owns(id, s.key)) return;
+            if (ok) _observeRead(id, {viewed:idle});
+            else if (viewTarget?.key === s.key) retry();
+        });
+    }
+
     function _recordActivity(id: string, data: var, source = "metadata", matchOnly = false): void {
+        if (!matchOnly) _observeRead(id, data.time);
         const info = { time: data.time, outcome: data.outcome, waiting: _promptTurns[id]?.waiting };
         P.recordActivity(_evidence(id), info, source, matchOnly);
     }
@@ -1491,6 +1892,11 @@ Singleton {
         const id = P.eventSessionID(ev);
         if (!id)
             return;
+        _trackDeletion(id, ev);
+        if (ev.type === "session.viewed") {
+            _observeRead(id, {idle:ev.data.idle, viewed:ev.data.idle});
+            return;
+        }
         if (P.isServerID(ev.data.assistantMessageID) && /^session\.(text|tool|reasoning|step)\./.test(ev.type)
                 && actions.wasRemoved(id, ev.data.assistantMessageID))
             return;
@@ -1514,6 +1920,10 @@ Singleton {
             pending.activity(id,ev.type === "session.execution.started");
         if (ev.type === "session.renamed" && pending._parents[id])
             pending._about(id,Object.assign({},pending.askers[id],{title:ev.data.title}));
+        if (ev.type === "session.renamed" && typeof ev.data.title === "string")
+            _changeTab(id, "rename", ev.data.title);
+        if (ev.type === "session.deleted")
+            delete _openingSessions[id];
         const relayed = P.isRelayed(ev.type);
         const i = pending.ownerIndex(id);
         if (i >= 0) {
@@ -1662,6 +2072,9 @@ Singleton {
             next = P.markUnseen(s, next, false);
         }
         const started = ev.type === "session.execution.started";
+        if (!viewed && next.unseen && next !== s && (!s.unseen || started || ended || text)
+                && next.unseenAfter !== (s.readIdle || 0))
+            next = Object.assign({}, next, {unseenAfter:s.readIdle || 0});
         const owner = _observations[id];
         const tracked = viewed || s.lastViewed || s.provisional || (ended && !owner?.turn);
         const observe = tracked || acting[id] || _sending[id] || _promptTurns[id] || owner?.result || owner?.turn?.reportMark;
@@ -1780,15 +2193,30 @@ Singleton {
     }
 
     function setDetached(on: bool): void {
-        detached = on;
-        _persist();
+        Preferences.opencodeDetached = on;
     }
 
     function setDockPinned(on: bool): void {
         if (!Preferences.opencodeReservation)
             return;
-        _dockPinned = on;
-        _persist();
+        Preferences.opencodeDockPinned = on;
+    }
+
+    function clearSession(): bool {
+        const s = activeSession;
+        if (!panelVisible || !s)
+            return false;
+        if (_creating[s.key]) {
+            toast("Wait for the new session to finish saving before clearing it.");
+            return false;
+        }
+        const id = _rootID(s);
+        const owner = _tab(id) || s;
+        const path = _bucket(id) || owner.bucket || owner.directory || s.directory || _defaultDir();
+        _changeTab(id, "close");
+        _selectDirectory(path);
+        _removeAt(P.indexOfKey(sessions,owner.key), true, _draft(path, s.model));
+        return true;
     }
 
     function newSession(directory: string): void {
@@ -1826,9 +2254,24 @@ Singleton {
             pending.resolveOwner(job.sessionID,null);
     }
 
+    Connections {
+        target: sharedTabs
+        function onSnapshotChanged(): void {
+            const opening = root._historyOpen;
+            if (!opening || !sharedTabs.snapshot)
+                return;
+            const bucket = root._bucket(opening.id);
+            if (bucket)
+                opening.bucket = bucket;
+            else if (opening.bucket)
+                root._historyOpen = null;
+        }
+    }
+
     function openSession(sessionID: string, fromKey = 0): void {
         if (!online)
             return;
+        _historyOpen = null;
         const listed = _indexOf(sessionID);
         const back = fromKey && activeSession?.parentID && P.rootSession(activeSession.parentID, parents) === sessionID;
         const resume = () => {
@@ -1840,17 +2283,23 @@ Singleton {
             return;
         }
         if (listed >= 0) {
-            activate(listed);
+            if (sessions[listed].restoring && !_metadata[sessionID])
+                _restoreTab(sessions[listed]);
+            if (!fromKey)
+                _registerTab(sessions[listed],_historyDirectory,true);
+            activate(listed, !!fromKey);
             return;
         }
         if (back && pending.waitForParent(sessionID, resume))
             return;
-        const opening = _openingSessions[sessionID] = {};
+        const opening = _openingSessions[sessionID] = { id: sessionID, bucket: _bucket(sessionID), history: _historyDirectory };
+        if (!fromKey)
+            _historyOpen = opening;
         Api.read(link, Api.sessionPath(sessionID), (ok, data) => {
             if (_openingSessions[sessionID] !== opening)
                 return;
             delete _openingSessions[sessionID];
-            if (fromKey && fromKey !== _activeKey)
+            if ((fromKey ? fromKey !== _activeKey : _historyOpen !== opening) || (opening.bucket && !_bucket(sessionID)))
                 return;
             if (!ok || !sessionID || data?.id !== sessionID) {
                 toast("Could not open the session");
@@ -1858,11 +2307,29 @@ Singleton {
             }
             if (opening.directory)
                 data = Object.assign({}, data, { location: { directory: opening.directory } });
-            _addSession(data, false);
+            _addSession(data, false, !fromKey, opening.history);
         });
     }
 
-    function _addSession(data: var, background: bool): void {
+    function _landFork(info: var, background: bool, bucket: string): void {
+        const known = entry => entry.sessionID === info.id;
+        const snapshot = sharedTabs.snapshot;
+        if (parents[info.id] || _historyRaw.some(known) || snapshot?.global?.tabs?.some(known)
+                || Object.keys(snapshot?.cwd || {}).some(path => _bucketTabs(path).some(known))) {
+            toast("Could not verify the new fork. Check History before trying again.");
+            return;
+        }
+        if (bucket && !(bucket in _cwds)) {
+            toast("Fork ready. Open History in " + (_directoryOf(info) || bucket) + " to find it.");
+            return;
+        }
+        _addSession(info, background, true, bucket);
+        if (background)
+            toast("The fork is ready: it was added to the rail");
+    }
+
+    function _addSession(data: var, background: bool, register = true, path = ""): void {
+        _missingTabs.delete(data.id);
         const added = _indexOf(data.id) < 0;
         if (added) {
             _invalidateCreations(id => id === data.id);
@@ -1872,16 +2339,18 @@ Singleton {
             if (!_syncing)
                 pending.refresh(true);
         }
+        if (register && !data.parentID)
+            _registerTab(_tab(data.id),path,!background);
         if (background)
             _listChanged();
         else if (added) {
             _activeKey = _tab(data.id).key;
             _activated(true, true);
         } else
-            activate(_indexOf(data.id));
+            activate(_indexOf(data.id), !register);
     }
 
-    function activate(index: int): void {
+    function activate(index: int, visit = true): void {
         if (!panelVisible || index < 0 || index >= sessions.length)
             return;
         const current = activeSession;
@@ -1893,10 +2362,70 @@ Singleton {
                 _put(activeIndex, paused);
         }
         const tab = sessions[index];
-        if (online && tab.sessionID && !_metadata[tab.sessionID])
+        const bucket = tab.sessionID ? _bucket(_rootID(tab)) : tab.directory;
+        if (visit && bucket)
+            _selectDirectory(bucket);
+        if (online && tab.sessionID && !tab.restoring && !_metadata[tab.sessionID])
             _checkSession(tab.sessionID);
         _activeKey = tab.key;
         _activated(true, true, current?.key !== tab.key);
+    }
+
+    function _confirmsDeletion(request: var, fields: var): bool {
+        const q = Array.isArray(fields) && fields.length === 1 ? fields[0] : null;
+        return q?.key === "q0" && q.type === "string" && q.default === undefined && q.when === undefined
+            && q.title === request.header && q.description === request.question && q.options?.length === 2
+            && ["Cancel","Delete"].every((label, i) => q.options[i]?.label === label && q.options[i].value === label);
+    }
+
+    function _choseDelete(answer: var): bool {
+        return !!answer && Object.keys(answer).length === 1 && answer.q0 === "Delete";
+    }
+
+    function _trackDeletion(id: string, ev: var): void {
+        const request = _deleteRequest;
+        if (request?.id !== id)
+            return;
+        if (request.submitted) {
+            if (ev.type === "form.replied" && !request.replied && ev.data.id === request.form && _choseDelete(ev.data.answer))
+                request.replied = true;
+            else if (ev.type === "form.created" || ev.type === "form.replied" || ev.type === "form.cancelled"
+                    || (P.isTurnEnd(ev.type) && !(request.replied && ev.type === "session.execution.succeeded")))
+                _deleteRequest = null;
+            return;
+        }
+        if (ev.type === "form.created") {
+            const f = ev.data.form;
+            const asked = !request.form && typeof f?.id === "string" && f.id && f.sessionID === id
+                && f.metadata?.kind === "question" && _confirmsDeletion(request, f.fields);
+            if (asked) {
+                _deleteRequest = Object.assign({}, request, { form: f.id });
+                return;
+            }
+            toast("Delete confirmation was not recognized. Nothing will be deleted.");
+        } else if (P.isTurnEnd(ev.type)) {
+            if (!request.form)
+                toast("The agent did not ask to confirm. Nothing was deleted.");
+        } else if (ev.type !== "form.cancelled" && ev.type !== "form.replied") {
+            return;
+        }
+        _deleteRequest = null;
+    }
+
+    function requestDeletion(): bool {
+        const s = activeSession;
+        if (!online || !s?.sessionID || _syncing || _recovery || s.executing || P.isBusy(s.status)
+                || s.form || s.permission || _deleting[s.key] || _sending[s.sessionID] || _deferred.length) {
+            toast("Deletion requires an idle saved session.");
+            return false;
+        }
+        const header = "Delete " + Math.random().toString(36).slice(2,10);
+        const question = "Permanently delete this session and its history?";
+        const prompt = `Use the question tool once with exactly this header: "${header}", question: "${question}", and two options labeled "Cancel" and "Delete" in that order. Do not recommend an option. Do not delete anything or use any other tools. Quickshell handles the answer.`;
+        if (!send(prompt))
+            return false;
+        _deleteRequest = { id: s.sessionID, header, question, form: "", submitted: false };
+        return true;
     }
 
     function deleteSession(index: int): void {
@@ -1918,11 +2447,11 @@ Singleton {
             _deletingChanged();
             if (!_owns(id, key))
                 return;
-            if (ok || status === 404 || status === 400) {
+            if (ok || status === 404) {
                 _removeByID(id, true);
                 toast("Cleared and deleted “" + label + "”");
             } else {
-                toast("Could not close the session");
+                toast("Could not delete “" + label + "”" + (status ? " (HTTP " + status + ")" : ""));
             }
         });
     }
@@ -1943,7 +2472,67 @@ Singleton {
         clipboard.discard(paths);
     }
 
+    property var _asides: []
+    readonly property var _pendingAsides: new Map()
+    property int _asideSerial: 0
+    readonly property var asides: _asides.filter(item => item.key === activeSession?.key && item.id === activeSession?.sessionID)
+
+    function closeAside(item: var): void {
+        _asides = _asides.filter(entry => entry !== item);
+    }
+
+    function askAside(question: string, previous = null): bool {
+        const s = activeSession;
+        if (!online || !s?.sessionID || _deleting[s.key] || !question.trim()) {
+            toast("Enter a side question in an open session");
+            return false;
+        }
+        if (previous && (!asides.includes(previous) || !previous.error || previous.question !== question))
+            return false;
+        const pendingKey = JSON.stringify([s.sessionID, question]);
+        if (_pendingAsides.has(pendingKey)) {
+            toast("That side question is already pending");
+            return false;
+        }
+        const attempt = {key:s.key, id:s.sessionID, question, pending:true, serial:++_asideSerial};
+        _pendingAsides.set(pendingKey, attempt.serial);
+        _asides = _asides.filter(item => item !== previous).concat(attempt);
+        const generation = link.generation;
+        Api.aside(link, attempt.id, question, (ok, data, status) => {
+            if (_pendingAsides.get(pendingKey) !== attempt.serial)
+                return;
+            _pendingAsides.delete(pendingKey);
+            if (generation !== link.generation || !_asides.includes(attempt) || !_owns(attempt.id, attempt.key))
+                return;
+            const answer = ok && typeof data?.text === "string" ? data.text.trim() : "";
+            const error = answer ? "" : ok ? "No answer returned" : "Side question failed: " + P.statusReason(status);
+            _asides = _asides.map(item => item === attempt ? Object.assign({}, item, {pending:false, answer, error}) : item);
+        });
+        return true;
+    }
+
+    function branchSession(): bool {
+        const s = activeSession;
+        if (!online || !s?.sessionID || _deleting[s.key] || _syncing || _recovery?.key === s.key) {
+            toast("Branch requires a loaded, saved session");
+            return false;
+        }
+        return actions.branch(s);
+    }
+
     function send(text: string, skills = [], files = []): bool {
+        const invalid = /^\/(branch|delete)\s/i.exec(text.trim());
+        if (invalid) {
+            toast("/" + invalid[1].toLowerCase() + " does not accept arguments");
+            return false;
+        }
+        if (/^\/btw(?:\s|$)/i.test(text.trim())) {
+            if (skills.length || files.length) {
+                toast("Remove attachments before using /btw");
+                return false;
+            }
+            return askAside(text.trim().slice(4).trim());
+        }
         return _submit(text, false, skills, files);
     }
 
@@ -2068,6 +2657,8 @@ Singleton {
             next.status = "idle";
         delete next.draftFailures;
         _put(i, P.observeActivity(next, info.time));
+        if (!creation.hidden)
+            _registerTab(next,next.directory,false,true);
         _listChanged();
         if (creation.shell) {
             if (online && creation.origin === link.generation && _owns(info.id, key) && !actions.sendRefusal(next))
@@ -2403,6 +2994,8 @@ Singleton {
             return;
         const id = s.sessionID;
         const targets = P.stopTargets(s).filter(target => sessions[pending.ownerIndex(target)]?.key === s.key);
+        if (_deleteRequest?.id === id)
+            _deleteRequest = null;
         _restoreDeferred();
         targets.forEach(target => Api.interrupt(root, target, (ok, data, status, gen) => {
             if (gen !== link.generation || !_owns(id, s.key))
@@ -2552,9 +3145,24 @@ Singleton {
 
     function answerForm(form: var, answer: var, owned = []): void {
         const s = activeSession;
+        const deletion = _deleteRequest;
+        if (deletion?.submitted && deletion.form === form?.id && !_choseDelete(answer))
+            _deleteRequest = null;
         if (!online || !form?.id || !form.sessionID || s?.permission || s?.form?.id !== form.id
                 || s.form.sessionID !== form.sessionID || sendingForms[form.id])
             return;
+        if (deletion && (deletion.id === s.sessionID || deletion.id === form.sessionID)) {
+            const exact = deletion.form === form.id && deletion.id === s.sessionID && deletion.id === form.sessionID
+                && _confirmsDeletion(deletion, s.form.fields) && _confirmsDeletion(deletion, form.fields);
+            if (exact && _choseDelete(answer)) {
+                deletion.submitted = true;
+                deletion.replied = false;
+            } else {
+                _deleteRequest = null;
+                if (!exact && answer?.q0 === "Delete")
+                    toast("Delete confirmation was not recognized. Nothing will be deleted.");
+            }
+        }
         sendingForms = Object.assign({}, sendingForms, { [form.id]: true });
         const sent = owned.filter(path => !_formFiles[path]);
         for (const path of sent) _formFiles[path] = "sent";
@@ -2567,6 +3175,20 @@ Singleton {
             delete left[form.id];
             sendingForms = left;
             const current = sessions[P.indexOfKey(sessions, s.key)]?.form;
+            if (deletion?.submitted) {
+                const live = deletion === _deleteRequest;
+                if (!ok && live && current?.id === form.id) {
+                    deletion.submitted = false;
+                } else {
+                    if (live)
+                        _deleteRequest = null;
+                    if (ok && live && online && panelVisible && activeSession?.key === s.key && activeSession.sessionID === deletion.id) {
+                        deleteSession(activeIndex);
+                        return;
+                    }
+                    toast("Delete confirmation expired. The session was not deleted. Run /delete again.");
+                }
+            }
             if (current?.id !== form.id || current.sessionID !== form.sessionID) return;
             if (!ok) {
                 toast("Could not submit the question response. Check your answers and retry.");
@@ -2700,6 +3322,13 @@ Singleton {
         printErrors: false
     }
 
+    Tabs {
+        id: sharedTabs
+        home: root.home
+        onSnapshotChanged: Qt.callLater(root._reconcileTabs)
+        onProblem: message => root.toast(message)
+    }
+
     Process {
         id: stateWriter
 
@@ -2783,30 +3412,30 @@ Singleton {
         }
 
         function sessions(): string {
-            return JSON.stringify(root.sessions.map((s, i) => ({
+            return JSON.stringify(root.railSessions.map(s => ({
                 sessionID: s.sessionID,
                 directory: s.directory,
                 model: s.model,
                 status: s.status,
                 messages: s.messages.length,
                 title: s.title,
-                active: i === root.activeIndex,
-                unseen: s.unseen,
+                active: s.sessionID ? s.sessionID === root._rootID(root.activeSession) : s.key === root._activeKey,
+                unseen: P.isUnread(s),
                 permission: s.permission ? s.permission.id : "",
                 form: s.form ? s.form.id : ""
             })));
         }
 
         function session(index: int): string {
-            return JSON.stringify(P.ipcSession(root.sessions[index] ?? null, P.IPC_REPLY_MAX));
+            return JSON.stringify(P.ipcSession(root.railSessions[index] ?? null, P.IPC_REPLY_MAX));
         }
 
         function messages(index: int, first: int, count: int): string {
-            return JSON.stringify(P.ipcMessages(root.sessions[index] ?? null, first, count, P.IPC_REPLY_MAX));
+            return JSON.stringify(P.ipcMessages(root.railSessions[index] ?? null, first, count, P.IPC_REPLY_MAX));
         }
 
         function messageText(index: int, at: int, offset: int): string {
-            return JSON.stringify(P.ipcMessageText(root.sessions[index] ?? null, at, offset, P.IPC_REPLY_MAX));
+            return JSON.stringify(P.ipcMessageText(root.railSessions[index] ?? null, at, offset, P.IPC_REPLY_MAX));
         }
 
         function send(text: string): void {
@@ -2822,11 +3451,11 @@ Singleton {
         }
 
         function deleteSession(i: int): void {
-            root.deleteSession(i);
+            root.deleteSession(P.indexOfKey(root.sessions, root.railSessions[i]?.key));
         }
 
         function activate(i: int): void {
-            root.activate(i);
+            root.activate(P.indexOfKey(root.sessions, root.railSessions[i]?.key));
         }
 
         function stop(): void {

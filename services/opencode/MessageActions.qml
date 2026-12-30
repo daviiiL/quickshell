@@ -16,6 +16,7 @@ Scope {
     property var acting: ({})
     property var prompts: ({})
     property var activityObserver: null
+    property var forkBucket: null
 
     signal told(string text)
     signal stale(string sessionID)
@@ -25,7 +26,7 @@ Scope {
     signal checkedHistory(string sessionID, var messages)
     signal compose(string sessionID, string text, var owner, bool refresh)
     signal resend(string sessionID, string text, var owner)
-    signal forked(var info, bool background)
+    signal forked(var info, bool background, string sourceID, string bucket)
 
     property var _jobs: ({})
     property var _removed: ({})
@@ -85,6 +86,18 @@ Scope {
 
     function fork(session: var, messageID: string): void {
         _start(session, messageID, "fork", "Could not fork the session", null);
+    }
+
+    function branch(session: var): bool {
+        const id = session.sessionID;
+        if (_suspended || acting[id] || prompts[id] || P.isBusy(session.status)) {
+            told("Wait for the session to finish before branching");
+            return false;
+        }
+        const job = _job(id, "fork", "Could not branch the session", "");
+        job.tabKey = session.key;
+        _fork(job, "");
+        return true;
     }
 
     function clear(sessionID: string, messageID: string): void {
@@ -651,6 +664,8 @@ Scope {
         if (!sessionID || acting[sessionID])
             return null;
         const job = { id: sessionID, kind: kind, what: what, target: target, started: Date.now(), step: "plan", late: false, touched: false, clears: 0, status: -1, messageID: "", text: "", serial: 0 };
+        if (kind === "fork")
+            job.bucket = forkBucket ? forkBucket(sessionID) : "";
         _jobs[sessionID] = job;
         _mark(sessionID, true);
         return job;
@@ -856,14 +871,16 @@ Scope {
         const late = job.late || Date.now() - job.started >= P.ACTION_MS;
         if (!job.late)
             _release(job);
-        if (ok && data && typeof data.id === "string") {
-            const background = P.forkLanding(activeID, job.id, late) !== "activate";
-            forked(data, background);
-            if (background)
-                told("The fork is ready: it was added to the rail");
+        const ownsSource = sessionFor(job.id)?.key === job.tabKey;
+        if (ok && (!P.isSessionID(data?.id) || !/^ses_[A-Za-z0-9_-]+$/.test(data.id)
+                || data.parentID || data.id === job.id || sessionFor(data.id))) {
+            told("Could not verify the new fork. Check History before trying again.");
+        } else if (ok) {
+            const background = !ownsSource || P.forkLanding(activeID, job.id, late) !== "activate";
+            forked(data, background, job.id, job.bucket);
         } else
             told((late ? "The fork did not complete" : job.what) + ": " + P.statusReason(status));
-        if (!ok && status === 404)
+        if (!ok && status === 404 && ownsSource)
             stale(job.id);
     }
 

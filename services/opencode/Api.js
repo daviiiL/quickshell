@@ -23,6 +23,10 @@ function sessionPath(id, rest) {
     return sessions + "/" + encodeURIComponent(id) + (rest || "");
 }
 
+function view(client, id, idle, done) {
+    client.request("POST", sessionPath(id, "/view"), { idle }, done);
+}
+
 function experimental(id, rest) {
     return "/api/experimental/session/" + encodeURIComponent(id) + rest;
 }
@@ -130,6 +134,11 @@ function fork(client, id, before, done) {
     client.request("POST", sessionPath(id, "/fork"), before ? { before } : {}, done);
 }
 
+function aside(client, id, question, done) {
+    const prompt = "The user is asking a quick side question about the conversation so far. Answer directly and concisely in markdown from what you already know. Do not call any tools and do not take any actions.\n\n" + question;
+    client.request("POST", sessionPath(id, "/generate"), { prompt }, done);
+}
+
 function permissionPath(id, requestID) {
     return sessionPath(id, "/permission/" + encodeURIComponent(requestID) + "/reply");
 }
@@ -160,4 +169,4 @@ function revert(client, id, step, messageID, done) {
 if (typeof module !== "undefined")
     module.exports = { info, models, providers, defaultModel, projects, sessions, active, events, directory,
         sessionPath, usage, exportPath, inbox, pending, historyPagePath, actionPage, latest, read, readGroup, create,
-        remove, skills, prompt, interrupt, resumeInbox, steer, rename, selectModel, compact, fork, permissionPath, reply, revertStageBody, revert };
+        remove, skills, prompt, interrupt, resumeInbox, steer, rename, selectModel, compact, fork, aside, permissionPath, reply, revertStageBody, revert };

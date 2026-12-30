@@ -37,6 +37,10 @@ Singleton {
     readonly property int opencodeButtonPercent: defaultAdapter.opencodeButtonPercent === 0 ? 0
         : Math.max(25, Math.min(60, defaultAdapter.opencodeButtonPercent))
     property alias opencodeReservation: defaultAdapter.opencodeReservation
+    property alias opencodeDockPinned: defaultAdapter.opencodeDockPinned
+    property alias opencodePanelMigrated: defaultAdapter.opencodePanelMigrated
+    property bool opencodePanelConfirmed: false
+    property alias opencodeDetached: defaultAdapter.opencodeDetached
     property alias opencodeExport: defaultAdapter.opencodeExport
     readonly property string homeDir: Quickshell.env("HOME")
     readonly property string preferenceCacheFile: root.homeDir + "/.cache/quickshell_preferences.json"
@@ -200,6 +204,9 @@ Singleton {
         property int opencodeComposerOffset: 0
         property int opencodeButtonPercent: 0
         property bool opencodeReservation: false
+        property bool opencodeDockPinned: true
+        property bool opencodePanelMigrated: false
+        property bool opencodeDetached: false
         property bool opencodeExport: false
     }
 
@@ -209,18 +216,43 @@ Singleton {
     }
 
     Io.FileView {
+        id: panelCheck
+        blockLoading: true
+        onLoaded: {
+            const saved = root.parseJsonObject(text());
+            if (saved?.opencodePanelMigrated === true && saved.opencodeDockPinned === root.opencodeDockPinned
+                    && saved.opencodeDetached === root.opencodeDetached)
+                root.opencodePanelConfirmed = true;
+        }
+    }
+
+    Io.FileView {
         id: prefFileView
         blockLoading: true
+        blockWrites: root.opencodePanelMigrated && !root.opencodePanelConfirmed
         path: root.preferenceCacheFile
         adapter: defaultAdapter
 
         property bool resettingPanel: false
-        onAdapterUpdated: if (!resettingPanel) save()
+        onAdapterUpdated: {
+            if (resettingPanel)
+                return;
+            if (root.opencodePanelMigrated && !root.opencodePanelConfirmed)
+                Qt.callLater(prefFileView.save);
+            else
+                save();
+        }
 
         function save(): void {
             if (!root.isLoaded)
                 return;
             prefFileView.writeAdapter();
+            if (root.opencodePanelMigrated && !root.opencodePanelConfirmed) {
+                if (panelCheck.path === root.preferenceCacheFile)
+                    panelCheck.reload();
+                else
+                    panelCheck.path = root.preferenceCacheFile;
+            }
             tightenPrefs.running = true;
         }
 
@@ -254,6 +286,7 @@ Singleton {
 
             root.opencodeDefaultModel = defaultAdapter.opencodeDefaultModel || "";
             root.opencodeDefaultDir = defaultAdapter.opencodeDefaultDir || "";
+            root.opencodePanelConfirmed = defaultAdapter.opencodePanelMigrated;
 
             root.isLoaded = true;
             tightenPrefs.running = true;

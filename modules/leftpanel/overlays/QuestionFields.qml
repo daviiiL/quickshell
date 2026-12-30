@@ -12,9 +12,12 @@ Column {
     id: root
 
     property var form
-    readonly property var fields: form?.fields || []
-    readonly property bool supported: fields.length > 0 && fields.every(f =>
-        ["string", "integer", "number", "boolean", "multiselect"].includes(f.type))
+    readonly property var fields: {
+        const list = Array.isArray(form?.fields) ? form.fields : [];
+        return form?.id && form.id === Opencode.deletionFormID ? list.map(f => Object.assign({}, f, { custom: false })) : list;
+    }
+    readonly property bool supported: fields.length > 0 && fields.every(f => typeof f?.key === "string"
+        && ["string", "integer", "number", "boolean", "multiselect"].includes(f.type))
     property var values: Object.create(null)
     readonly property var answer: collect()
     readonly property var activeKeys: resolve()
@@ -140,6 +143,7 @@ Column {
 
     function resolve(): var {
         const given = Object.create(null), on = Object.create(null);
+        if (!supported) return on;
         for (const field of fields) {
             on[field.key] = (field.when || []).every(rule => {
                 const value = given[rule.key];

@@ -36,9 +36,10 @@ Rectangle {
     readonly property bool canPickEffort: canPickModel && variants.length > 0
 
     property var groupLabels: ({})
-    property string firstGroup: ""
+    property var groupPaths: []
     property int shownKey: 0
     property real shownY: 0
+    property var cycleKeys: null
 
     signal newRequested()
     signal modelRequested()
@@ -53,25 +54,32 @@ Rectangle {
     }
 
     function dotOf(s: var): string {
-        return State.status("online", s.permission || s.form, s.status, P.isBusy(s.status));
+        return State.status("online", s.attentionKey || s.permission || s.form, s.status, P.isBusy(s.status));
     }
 
     function sync(): void {
         if (!shown)
             return;
-        const open = new Set(Opencode.sessions.map(s => s.sessionID));
-        const list = Opencode.sessions.filter(s => !s.restoring && (!s.parentID || !open.has(P.rootSession(s.sessionID,Opencode.parents))));
-        const groups = P.groupSessions(list, Opencode.home);
+        const list = Opencode.railSessions;
+        const groups = P.groupSessions(list.map(s => ({directory: s.bucket || s.directory})), Opencode.home);
         const labels = {};
-        groups.forEach(g => labels["d:" + g.directory] = g.label);
+        const sectionIds = {};
+        groups.forEach((g, i) => {
+            labels["d:" + g.directory] = g.label;
+            sectionIds["d:" + g.directory] = i;
+        });
         const want = Rail.railOrder(groups, list).map(o => {
             const s = list[o.index];
-            return { key: s.key, group: o.group, label: P.sessionLabel(s), directory: s.directory, dot: root.dotOf(s), unseen: !!s.unseen };
+            return { key: s.key, group: o.group, sectionId: sectionIds[o.group], label: P.sessionLabel(s),
+                directory: s.directory, dot: root.dotOf(s), unseen: P.isUnread(s) };
         });
         const have = [];
         for (let i = 0; i < rows.count; ++i)
             have.push(rows.get(i).key);
-        Rail.planSync(have, want.map(w => w.key)).forEach(op => {
+        const changes = Rail.planSync(have, want.map(w => w.key));
+        if (changes.length)
+            cycleKeys = null;
+        changes.forEach(op => {
             if (op.op === "insert")
                 rows.insert(op.at, want[op.want]);
             else if (op.op === "move")
@@ -86,7 +94,7 @@ Rectangle {
                     rows.setProperty(i, role, want[i][role]);
         }
         root.groupLabels = labels;
-        root.firstGroup = want.length ? want[0].group : "";
+        root.groupPaths = groups.map(g => g.directory);
         root.reveal();
     }
 
@@ -112,7 +120,9 @@ Rectangle {
     }
 
     function activateKey(key: int): void {
-        const index = P.indexOfKey(Opencode.sessions, key);
+        cycleKeys = null;
+        const row = Opencode.railSessions.find(s => s.key === key);
+        const index = P.indexOfKey(Opencode.sessions, row?.attentionKey || key);
         if (index < 0)
             return;
         Opencode.activate(index);
@@ -122,11 +132,10 @@ Rectangle {
     function cycle(step: int): void {
         if (rows.count < 2)
             return;
-        let at = 0;
-        for (let i = 0; i < rows.count; ++i)
-            if (rows.get(i).key === root.railKey)
-                at = i;
-        root.activateKey(rows.get((at + step + rows.count) % rows.count).key);
+        const keys = cycleKeys ?? Array.from({length: rows.count}, (_, i) => rows.get(i).key);
+        const at = Math.max(0, keys.indexOf(root.railKey));
+        root.activateKey(keys[(at + step + keys.length) % keys.length]);
+        cycleKeys = keys;
     }
 
     function jump(position: int): void {
@@ -134,14 +143,8 @@ Rectangle {
             root.activateKey(rows.get(position).key);
     }
 
-    function closeSession(): void {
-        const s = Opencode.activeSession;
-        const index = s ? P.indexOfKey(Opencode.sessions, s.key) : -1;
-        if (index >= 0)
-            Opencode.deleteSession(index);
-    }
-
     onActiveKeyChanged: {
+        cycleKeys = null;
         closeHold.cancel();
         reveal();
     }
@@ -154,16 +157,16 @@ Rectangle {
         focused = Window.activeFocusItem;
     }
     Component.onCompleted: sync()
-    onShownChanged: if (shown) sync()
+    onShownChanged: {
+        cycleKeys = null;
+        if (shown) sync();
+    }
 
     color: PanelTheme.rail
 
     Connections {
         target: Opencode
-        function onSessionsChanged(): void {
-            root.sync();
-        }
-        function onParentsChanged(): void {
+        function onRailSessionsChanged(): void {
             root.sync();
         }
         function onDetachedChanged(): void {
@@ -208,33 +211,75 @@ Rectangle {
         model: ListModel {
             id: rows
         }
-        section.property: "group"
+        section.property: "sectionId"
         section.delegate: Item {
             id: heading
 
             required property string section
-            readonly property int padTop: section === root.firstGroup ? 2 : 10
+            readonly property string path: root.groupPaths[section] ?? ""
+            readonly property int padTop: section === "0" ? 2 : 10
 
             width: ListView.view.width - 16
-            height: headingText.implicitHeight + padTop + 5
+            height: Math.max(headingText.implicitHeight, hideButton.height) + padTop + 2
 
             StyledText {
                 id: headingText
                 typeScale: PanelTheme.sidebarFont
                 anchors {
                     left: parent.left
-                    right: parent.right
-                    top: parent.top
+                    right: hideButton.left
+                    verticalCenter: hideButton.verticalCenter
                     leftMargin: 8
-                    rightMargin: 8
-                    topMargin: heading.padTop
+                    rightMargin: 4
                 }
                 role: "caption"
                 caps: true
                 textFormat: Text.PlainText
-                text: root.groupLabels[heading.section] ?? ""
+                text: root.groupLabels["d:" + heading.path] ?? ""
                 color: Colors.inkDimmer
                 tooltipWhenTruncated: false
+            }
+
+            PanelIconButton {
+                id: hideButton
+                objectName: "hideDirectory:" + heading.path
+                intent: "hideDirectory"
+                targetKey: heading.path
+                visible: !!heading.path
+                anchors.right: parent.right
+                y: heading.padTop
+                width: 24
+                height: 22
+                accent: Colors.inkDimmer
+                Accessible.name: text + ": " + heading.path
+                onTriggered: Opencode.hideDirectory(heading.path)
+
+                ToolTip {
+                    id: hideTip
+                    objectName: "hideDirectoryTip"
+                    visible: root.shown && hideButton.hovered
+                    delay: 500
+                    text: hideButton.Accessible.name
+                    width: Math.min(implicitWidth, 360 + leftPadding + rightPadding)
+
+                    contentItem: StyledText {
+                        role: "caption"
+                        textFormat: Text.PlainText
+                        text: hideTip.text
+                        color: Colors.inkDimmer
+                        wrapMode: Text.Wrap
+                        elide: Text.ElideNone
+                        maximumLineCount: 2147483647
+                        tooltipWhenTruncated: false
+                    }
+
+                    background: Rectangle {
+                        color: Colors.raised
+                        radius: Theme.ui.radius.sm
+                        border.width: 1
+                        border.color: Colors.hairHot
+                    }
+                }
             }
         }
 
@@ -464,8 +509,8 @@ Rectangle {
             ActionRow {
                 id: closeRow
                 objectName: "closeSession"
-                intent: "deleteSession"
-                enabled: !!root.session
+                intent: "clearSession"
+                enabled: !!root.session && !(root.session.sessionID && Opencode._syncing)
                 Accessible.description: "Hold Space or Enter for two seconds to clear"
                 onTriggered: {
                     if (assisted)
@@ -478,7 +523,7 @@ Rectangle {
                     objectName: "closeHold"
                     button: closeRow
                     live: root.shown
-                    onHeld: root.closeSession()
+                    onHeld: Opencode.clearSession()
                 }
             }
 

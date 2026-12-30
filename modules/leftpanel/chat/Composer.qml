@@ -106,7 +106,7 @@ Item {
         if (shellMode || !visible || !enabled || !allowSuggestions || !canSend || !input?.activeFocus
                 || input.selectionStart !== input.selectionEnd) return "";
         const text = field.text;
-        if (/^\/rename\s/i.test(text)) return "";
+        if (/^\/(?:rename|btw)\s/i.test(text)) return "";
         if (input.cursorPosition === text.length && /^\/(?:[a-z]*|(?:models|effort) [^\n]*)$/i.test(text))
             return text;
         return /(?:^|\s)(@[^\s@]*)$/.exec(text.slice(0,input.cursorPosition))?.[1] || "";
@@ -115,8 +115,11 @@ Item {
         ? token.slice(1,token.indexOf(" ")).toLowerCase() : "command"
     readonly property string query: token.slice(Math.max(1, token.indexOf(" ") + 1)).toLowerCase()
     readonly property var commands: [
-        {id:"clear",name:"New chat in this directory"},
+        {id:"clear",name:"Close tab and start a new chat here"},
+        {id:"branch",name:"Fork the full conversation"},
+        {id:"btw",name:"Ask a side question"},
         {id:"compact",name:"Compact conversation"},
+        {id:"delete",name:"Request session deletion"},
         {id:"effort",name:"Choose effort"},
         {id:"models",name:"Choose model"},
         {id:"rename",name:"Rename session"}
@@ -170,7 +173,32 @@ Item {
     }
 
     function command(action: string, id: string): void {
-        if (!canSend || !allowSuggestions) return;
+        if (!canSend || !allowSuggestions || reading) return;
+        if (["branch","btw","delete"].includes(action)) {
+            if (sessionKey !== Opencode.activeSession?.key || sessionID !== Opencode.activeSession?.sessionID) return;
+            if (files.length || attachments().length) {
+                Opencode.toast("Remove attachments before using /" + action);
+                return;
+            }
+            if (action === "btw" && !id) {
+                if (!sessionID) {
+                    Opencode.toast("Send a message before asking a side question");
+                    return;
+                }
+                field.text = "/btw ";
+                input.cursorPosition = field.text.length;
+                focusField();
+                return;
+            }
+            const accepted = action === "branch" ? Opencode.branchSession()
+                : action === "delete" ? Opencode.requestDeletion() : Opencode.askAside(id);
+            if (accepted) field.text = "";
+            return;
+        }
+        if (action === "clear" && session.sessionID && Opencode._syncing) {
+            Opencode.toast("Sessions are still loading. Try /clear again in a moment.");
+            return;
+        }
         if (action === "rename") {
             if (!session.sessionID) {
                 Opencode.toast("Send a message before renaming this session");
@@ -199,9 +227,9 @@ Item {
                 return;
             }
         }
+        if (action === "clear" && !Opencode.clearSession()) return;
         field.text = "";
-        if (action === "clear") Opencode.newSession(directory);
-        else if (action === "compact") Opencode.compact();
+        if (action === "compact") Opencode.compact();
         else if (action === "models") Opencode.setModel(State.selection(State.modelIndex(Opencode.models),id,modelRef?.variant));
         else if (isEffort) Opencode.setEffort(id);
         focusField();
@@ -348,6 +376,10 @@ Item {
         }
         if (txt.length === 0 && !files.length)
             return;
+        if (/^\/btw\s/i.test(txt)) {
+            command("btw",txt.slice(4).trim());
+            return;
+        }
         if (/^\/rename\s/i.test(txt)) {
             if (Opencode.renameSession(txt.slice(8))) field.text = "";
             return;
