@@ -362,6 +362,7 @@ ListView {
     Component.onDestruction: cancelDemand()
 
     clip: true
+    contentItem.z: 1
     spacing: 14
     ListModel {
         id: entries
@@ -514,6 +515,8 @@ ListView {
             motion.flickVelocity = verticalVelocity;
     }
     onMovementEnded: {
+        if (!motion.fromDrag && motion.direction < 0 && atYEnd)
+            follow = true;
         resetMotion();
         settle();
     }
@@ -546,10 +549,10 @@ ListView {
         }
     }
 
-    WheelHandler {
+    MouseArea {
         parent: root
-        target: null
-        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        anchors.fill: parent
+        acceptedButtons: Qt.NoButton
         onWheel: event => {
             const notch = event.angleDelta.y !== 0 && event.angleDelta.y % 120 === 0
                 && event.pixelDelta.y * 8 === event.angleDelta.y;
