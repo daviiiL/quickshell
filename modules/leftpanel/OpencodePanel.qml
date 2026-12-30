@@ -255,6 +255,7 @@ FocusScope {
             modelRef: root.modelRef
             view: root.view
             effortOpen: root.effortOpen
+            blocked: root.popupOpen || prompt.shown
             onNewRequested: root.toggle("picker")
             onModelRequested: root.toggle("model")
             onCanPickModelChanged: if (!canPickModel && root.view === "model") root.show("chat")
@@ -287,7 +288,8 @@ FocusScope {
             }
             session: root.session
             count: agents.agents.length
-            onShowAgents: agents.show(true)
+            shells: agents.shells.length
+            onShowAgents: keyboard => agents.show(true,keyboard)
             onBack: root.navigate(P.rootSession(root.session.parentID,Opencode.parents))
         }
 
@@ -305,7 +307,8 @@ FocusScope {
         StatusLine {
             id: status
             agentCount: agents.agents.length
-            onShowAgents: agents.show(false)
+            shellCount: agents.shells.length
+            onShowAgents: keyboard => agents.show(false,keyboard)
             visible: !chat.compactReview && !chat.covered
             anchors {
                 bottom: parent.bottom
@@ -329,17 +332,31 @@ FocusScope {
                 right: parent.right
             }
             session: root.session
-            onSent: log.resume()
+            onAboutToSend: morph.captureHistory()
+            onSent: (source, text) => {
+                log.resume();
+                morph.start(source, text);
+            }
         }
 
         Rectangle {
-            anchors.fill: log
+            objectName: "chatBackdrop"
+            anchors {
+                top: log.top
+                bottom: prompt.visible ? composer.top : log.bottom
+                left: log.left
+                right: log.right
+            }
             visible: log.visible && GlobalStates.darkMode
             color: "#050505"
         }
 
         ChatLog {
             id: log
+            sendingID: morph.localID
+            revealSend: 1 - morph.opacity
+            sendOffset: morph.visible && morph.anchorRow && morph.anchorRow.mid === morph.anchorID
+                ? (morph.anchorY - (morph.anchorRow.y - contentY)) * (1 - morph.progress) : 0
             agents: agents.agents
             anchors.fill: overlay
             visible: root.online
@@ -401,6 +418,133 @@ FocusScope {
                 top: chat.compactReview ? parent.top : header.bottom
                 left: parent.left
                 right: parent.right
+            }
+        }
+
+        Item {
+            id: lane
+            clip: true
+            anchors {
+                top: overlay.top
+                bottom: parent.bottom
+                left: parent.left
+                right: parent.right
+            }
+
+            Rectangle {
+                id: morph
+                objectName: "sendMorph"
+                property string localID: ""
+                property int owner: 0
+                property rect origin
+                property rect dest
+                property real base: 0
+                property real last: 0
+                property Item anchorRow
+                property string anchorID
+                property real anchorY
+
+                function captureHistory(): void {
+                    anchorRow = log.follow && log.count ? log.itemAtIndex(log.count - 1) : null;
+                    if (!anchorRow) return;
+                    anchorID = anchorRow.mid;
+                    anchorY = anchorRow.mapToItem(log, 0, 0).y;
+                }
+
+                property real progress: 0
+                onProgressChanged: follow()
+
+                function follow(): void {
+                    if (!localID) return;
+                    const at = target?.mapToItem(lane, 0, 0);
+                    if (at && (at.x !== dest.x || at.y !== dest.y || target.width !== dest.width || target.height !== dest.height)) {
+                        origin = Qt.rect(x, y, width, height);
+                        base = last;
+                        dest = Qt.rect(at.x, at.y, target.width, target.height);
+                    }
+                    last = progress;
+                    const left = base < 1 ? (1 - progress) / (1 - base) : 0;
+                    x = dest.x + (origin.x - dest.x) * left;
+                    y = dest.y + (origin.y - dest.y) * left;
+                    width = dest.width + (origin.width - dest.width) * left;
+                    height = dest.height + (origin.height - dest.height) * left;
+                }
+
+                property alias motion: travel
+                readonly property Item target: log.sendTarget
+
+                function checkTarget(): void {
+                    if (!travel.running || target) return;
+                    log.forceLayout();
+                    if (!target
+                            && !log.pendingRows.some(m => log.isSending(m.localID, m.id))
+                            && !log.messages.some(m => m.role === "user" && log.isSending(m.localID, P.transcriptKey(m))))
+                        travel.stop();
+                }
+
+                onTargetChanged: if (!target) Qt.callLater(checkTarget)
+                readonly property bool eligible: root.rendering && root.online && root.sessionKey === owner && !Power.savingPower
+                    && root.view === "chat" && !prompt.visible && log.follow
+                onEligibleChanged: if (!eligible) travel.stop()
+
+                function start(source: Item, text: string): void {
+                    travel.stop();
+                    const pending = log.pendingRows;
+                    const id = pending[pending.length - 1]?.localID;
+                    if (!id || !root.rendering || !root.chatActive || prompt.visible || Power.savingPower) return;
+                    origin = source.mapToItem(lane, Qt.rect(0, 0, source.width, source.height));
+                    dest = origin;
+                    base = 0;
+                    last = 0;
+                    x = origin.x;
+                    y = origin.y;
+                    width = origin.width;
+                    height = origin.height;
+                    copy.text = text.slice(0, 2048);
+                    owner = root.sessionKey;
+                    progress = 0;
+                    localID = id;
+                    follow();
+                    travel.start();
+                }
+
+                visible: !!localID && eligible
+                opacity: localID ? Math.min(1, (1 - progress) * 16) : 0
+                clip: true
+                radius: Theme.ui.radius.lg
+                topRightRadius: radius + (Theme.ui.radius.sm - radius) * progress
+                color: Qt.tint(PanelTheme.composer, Qt.alpha(target?.color ?? PanelTheme.bubble, progress))
+                border.color: Qt.alpha(Qt.darker(PanelTheme.primary, 1 / 0.6), 1 - progress)
+                border.width: 2
+
+                StyledText {
+                    id: copy
+                    x: 12
+                    y: 9 + (Theme.font.roles.caption.lineHeight + 3) * morph.progress
+                    width: Math.max(1, parent.width - 24)
+                    maximumLineCount: 32
+                    tooltipWhenTruncated: false
+                    Accessible.ignored: true
+                    color: Colors.fgSurface
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
+
+                NumberAnimation {
+                    id: travel
+                    target: morph
+                    property: "progress"
+                    from: 0
+                    to: 1
+                    duration: 492
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [0.22, 0.75, 0.22, 1, 1, 1]
+                    onStopped: {
+                        morph.localID = "";
+                        log.sendTarget = null;
+                        copy.text = "";
+                    }
+                }
             }
         }
 

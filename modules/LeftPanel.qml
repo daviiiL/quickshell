@@ -8,6 +8,7 @@ import qs.common
 import qs.services
 import qs.widgets
 import qs.modules.leftpanel
+import "leftpanel/DockLogic.js" as Dock
 
 Scope {
     id: scope
@@ -15,8 +16,13 @@ Scope {
 
     readonly property int gripWidth: 14
     property int preferredWidth: Theme.ui.aiPanelWidth
-    readonly property int maxWidth: Math.max(Theme.ui.aiPanelWidth, dock?.modelData.width ?? 0)
+    property int settledWidth: Theme.ui.aiPanelWidth
+    readonly property int screenWidth: dock?.modelData.width ?? 0
+    readonly property bool reserving: Dock.reserves(Opencode.dockPinned, Opencode.detached, screenWidth, Theme.ui.aiPanelWidth)
+    readonly property int maxWidth: Dock.maxWidth(reserving, screenWidth, Theme.ui.aiPanelWidth)
     readonly property int panelWidth: Math.min(preferredWidth, maxWidth)
+    readonly property int reservedWidth: Math.min(settledWidth, maxWidth)
+    readonly property int zone: Dock.zone(reserving, !!host, reservedWidth)
 
     readonly property Item host: !GlobalStates.leftPanelOpen ? null
         : Opencode.detached ? floatingHost : dock?.host ?? null
@@ -54,6 +60,14 @@ Scope {
         function dock(): void {
             Opencode.setDetached(false);
         }
+
+        function pin(): void {
+            Opencode.setDockPinned(true);
+        }
+
+        function unpin(): void {
+            Opencode.setDockPinned(false);
+        }
     }
 
     Variants {
@@ -79,7 +93,7 @@ Scope {
             readonly property int shadowRoom: 60
             implicitWidth: Math.min(modelData.width, scope.panelWidth + shadowRoom)
             mask: Region { item: maskArea }
-            exclusiveZone: 0
+            exclusiveZone: visible ? scope.zone : 0
             visible: scope.host === dockHost
 
             color: "transparent"
@@ -183,6 +197,8 @@ Scope {
                     scope.preferredWidth = Math.round(Math.max(Theme.ui.aiPanelWidth,
                         Math.min(scope.maxWidth, x + mouse.x - offset)));
             }
+            onReleased: scope.settledWidth = scope.preferredWidth
+            onCanceled: scope.settledWidth = scope.preferredWidth
 
             Rectangle {
                 readonly property real scaleFactor: Screen.devicePixelRatio || 1

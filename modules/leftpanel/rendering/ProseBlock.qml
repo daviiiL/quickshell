@@ -38,6 +38,7 @@ TextEdit {
             selectedInk: tone[2],
             quote: tone[3],
             ink: tone[4],
+            hair: tone[5],
             prose: GlobalStates.darkMode ? PanelTheme.prose : tone[4],
             hoverLinks: true,
             reading: !block.cell,
@@ -76,7 +77,7 @@ TextEdit {
     }
 
     function readTones(): string {
-        return [Colors.primary, Colors.surfaceContainerHigh, Colors.fgPrimary, Colors.inkDim, Colors.fgSurface].join(" ");
+        return [Colors.primary, Colors.surfaceContainerHigh, Colors.fgPrimary, Colors.inkDim, Colors.fgSurface, Colors.hairHot].join(" ");
     }
 
     function retone(): void {
@@ -152,7 +153,14 @@ TextEdit {
         color: visible ? Colors.primary : "transparent"
     }
 
-    Keys.onPressed: event => Actions.forwardTyping(event, root)
+    Keys.onPressed: event => {
+        if (Actions.isSelectionCopy(event, root)) {
+            event.accepted = true;
+            root.copy();
+            return;
+        }
+        Actions.forwardTyping(event, root)
+    }
 
     HoverHandler {
         id: hover

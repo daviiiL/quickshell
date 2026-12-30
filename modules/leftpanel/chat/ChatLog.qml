@@ -16,6 +16,15 @@ ListView {
     property var session: null
     property var modelInfo: ({})
     property var agents: []
+    property string sendingID: ""
+    property string sendingServerID: ""
+    onSendingIDChanged: sendingServerID = ""
+    function isSending(local: var, id: var): bool {
+        return !!sendingID && (local === sendingID || (!!sendingServerID && id === sendingServerID));
+    }
+    property real revealSend: 1
+    property real sendOffset: 0
+    property Item sendTarget: null
     property var expandedGroups: ({})
 
     readonly property var messages: visibleRows()
@@ -120,6 +129,7 @@ ListView {
     function entry(m: var): var {
         return {
             mid: P.transcriptKey(m) || "",
+            localID: m.localID || "",
             role: m.role,
             text: messageText(m),
             fileTags: m.fileTags ? JSON.stringify(m.fileTags) : "",
@@ -325,7 +335,13 @@ ListView {
             root.motion.flickVelocity = 0;
     }
 
-    onSessionChanged: sync()
+    onSessionChanged: {
+        if (sendingID && !sendingServerID) {
+            const row = session?.messages.find(m => m.localID === sendingID);
+            if (row?.id && row.id !== sendingID) sendingServerID = row.id;
+        }
+        sync();
+    }
     onSessionKeyChanged: {
         expandedGroups = {};
         resume();
@@ -385,19 +401,22 @@ ListView {
 
         Row {
             id: thinking
-            visible: tail.active && (Opencode.reasoning || root.session?.status === "thinking") && !root.session.permission && !root.session.form
+            visible: tail.active && (thinkingLabel.compacting || Opencode.reasoning || root.session?.status === "thinking") && !root.session.permission && !root.session.form
             x: PanelTheme.readingInset(parent.width)
             y: root.count ? root.spacing : 0
             height: 24
+            transform: Translate { y: root.sendOffset }
 
             Row {
                 id: thinkingLabel
                 objectName: "thinkingTag"
                 anchors.verticalCenter: parent.verticalCenter
-                readonly property string text: "Thinking"
-                readonly property bool animating: thinking.visible && !!Opencode.reasoning
+                readonly property bool compacting: Opencode.compacting && root.sessionKey === Opencode.activeSession.key
+                readonly property string text: compacting ? "Compacting" : "Thinking"
+                readonly property bool animating: visible && !Power.savingPower
                 property int highlight: 0
                 onAnimatingChanged: highlight = 0
+                onTextChanged: highlight = 0
                 Timer {
                     running: thinkingLabel.animating
                     interval: 190
@@ -411,7 +430,7 @@ ListView {
                     StyledText {
                         required property int index
                         textFormat: Text.PlainText
-                        text: thinkingLabel.text[index]
+                        text: thinkingLabel.text.charAt(index)
                         Accessible.ignored: true
                         role: "bodyStrong"
                         readonly property bool lit: thinkingLabel.animating && thinkingLabel.highlight === index
@@ -431,8 +450,16 @@ ListView {
             Repeater {
                 model: root.pendingRows.length
                 delegate: MessageBubble {
+                    id: waiting
                     required property int index
                     readonly property var message: root.pendingRows[index]
+                    readonly property bool sending: root.isSending(message?.localID, message?.id)
+                    onSendingChanged: {
+                        if (sending) root.sendTarget = frame;
+                        else if (root.sendTarget === frame) root.sendTarget = null;
+                    }
+                    opacity: sending ? root.revealSend : 1
+                    transform: Translate { y: waiting.sending ? 0 : root.sendOffset }
                     objectName: "pendingMessage-" + index
                     width: queue.width
                     role: "user"
@@ -562,6 +589,7 @@ ListView {
 
         required property int index
         required property string mid
+        required property string localID
         required property string fileTags
         required property string role
         required property string text
@@ -571,9 +599,17 @@ ListView {
         required property string toolName
         required property string childID
         required property string toolState
+        readonly property bool sending: role === "user" && root.isSending(localID, mid)
+        onSendingChanged: {
+            if (sending && item) root.sendTarget = item.frame;
+            else if (item && root.sendTarget === item.frame) root.sendTarget = null;
+        }
+        onLoaded: if (sending) root.sendTarget = item.frame
+        opacity: sending ? root.revealSend : 1
+        transform: Translate { y: row.sending ? 0 : root.sendOffset }
 
         width: ListView.view.width - root.leftMargin - root.rightMargin
-        sourceComponent: role === "tool" || role === "group" ? chip : role === "note" ? note : bubble
+        sourceComponent: role === "tool" || role === "group" || role === "report" ? chip : role === "note" ? note : bubble
 
         function openMenu(): bool {
             if (!item || role === "note" || role === "group" || streaming || !mid)
@@ -624,6 +660,7 @@ ListView {
                 name: row.toolName || row.text
                 toolState: row.toolState
                 disclosure: row.role === "group"
+                filled: row.role !== "report" && /^subagent( started:|$)/.test(row.toolName)
                 linked: !!row.childID && root.agents.some(a => a.id === row.childID)
                 onToggled: {
                     if (row.childID) root.childRequested(row.childID);

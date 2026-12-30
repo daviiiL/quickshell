@@ -12,6 +12,7 @@ PanelButton {
     property string note: ""
     property string trailingIcon: ""
     property bool mirrorIcon: false
+    property real noteLimit: metrics.noteLimit ?? Number.POSITIVE_INFINITY
     readonly property var metrics: PanelTheme.row(layoutPreset)
     property bool showIcon: true
     readonly property real naturalWidth: content.implicitWidth + 2 * metrics.inset
@@ -51,7 +52,7 @@ PanelButton {
 
         StyledText {
             visible: root.note !== ""
-            Layout.maximumWidth: root.metrics.noteLimit ?? Number.POSITIVE_INFINITY
+            Layout.maximumWidth: root.noteLimit
             role: "caption"
             textFormat: Text.PlainText
             text: root.note

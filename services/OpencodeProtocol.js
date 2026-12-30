@@ -5,6 +5,7 @@ var EVENT_TYPES = [
     "session.renamed",
     "session.moved",
     "session.inbox.delivered",
+    "session.inbox.enqueued",
     "session.model.selected",
     "session.usage.updated",
     "session.inbox.cancelled",
@@ -44,6 +45,8 @@ var STARTING_MS = 10000;
 var METER_SEGMENTS = 8;
 var ARM_MS = 600;
 var ACTION_MS = 15000;
+var COMPLETIONS_KEPT = 32;
+var DELIVERY_READS = 4;
 var REVIEW_CHARS = 64000;
 var REVIEW_LINES = 400;
 var NEW_SESSION_AGENT = "build";
@@ -103,9 +106,9 @@ function isSessionID(id) {
     return typeof id === "string" && id.startsWith("ses_") && id.length > 4;
 }
 
-function rootSession(id, parents) {
+function rootSession(id, parents, stopAt = "") {
     const seen = new Set();
-    while (parents[id] && !seen.has(id)) {
+    while (id !== stopAt && parents[id] && !seen.has(id)) {
         seen.add(id);
         id = parents[id];
     }
@@ -114,7 +117,6 @@ function rootSession(id, parents) {
 
 function activeAgents(current, parents, running, jobs, names) {
     if (!current) return [];
-    const root = rootSession(current, parents);
     const active = new Set(running);
     for (const job of jobs) {
         const seen = new Set();
@@ -127,11 +129,41 @@ function activeAgents(current, parents, running, jobs, names) {
     }
     const result = [];
     for (const id of active) {
-        if (id === root || id === current || rootSession(id,parents) !== root) continue;
+        if (id === current || rootSession(id, parents, current) !== current) continue;
         const info = names[id];
         result.push({id, title:info?.title || info?.agent || id, agent:info?.agent || ""});
     }
     return result;
+}
+
+function activeShells(current, parents, jobs, names) {
+    if (!current) return [];
+    const own = [], nested = [];
+    for (const job of jobs) {
+        if (job?.kind !== "shell" || job.status !== "running" || !job.id || !isSessionID(job.sessionID)) continue;
+        const mine = job.sessionID === current;
+        if (!mine && rootSession(job.sessionID, parents, current) !== current) continue;
+        const info = names[job.sessionID];
+        const title = String(job.command || job.title || "").replace(/\s+/g, " ").trim();
+        (mine ? own : nested).push({started:job.time?.started || 0, row:{id:job.id, title:title || job.id,
+            agent:mine ? "shell" : info?.title || info?.agent || job.sessionID, shell:true}});
+    }
+    const ordered = list => list.sort((a, b) => a.started - b.started).map(entry => entry.row);
+    return ordered(own).concat(ordered(nested));
+}
+
+function elapsedLabel(ms) {
+    if (!Number.isFinite(ms) || ms < 0) return "";
+    const seconds = Math.floor(ms / 1000), minutes = Math.floor(seconds / 60), hours = Math.floor(minutes / 60);
+    if (hours) return hours + "h " + minutes % 60 + "m";
+    return minutes ? minutes + "m " + seconds % 60 + "s" : seconds + "s";
+}
+
+function activityLabel(agents, shells, noun, separator) {
+    const parts = [];
+    if (agents > 0) parts.push(agents + " " + noun + (agents === 1 ? "" : "s"));
+    if (shells > 0) parts.push(shells + (shells === 1 ? " shell" : " shells"));
+    return parts.join(separator);
 }
 
 function eventSessionID(event) {
@@ -165,6 +197,7 @@ function userKey(id) {
 function historyKey(m) {
     if (m.role === "user") return userKey(m.id);
     if ((m.role === "note" || m.role === "error") && isRawID(m.id) && m.id.includes(":")) return "compaction:" + m.id;
+    if (m.role === "report" && m.id.includes(":")) return "report:" + m.id;
     return m.role === "tool" ? "tool:" + JSON.stringify([m.messageID || "", m.id]) : m.id;
 }
 
@@ -365,8 +398,14 @@ function isTurnUser(row) {
     return row.role === "user" && !row.failedCreation;
 }
 
+function stepEnd(rows, end) {
+    while (end > 0 && rows[end - 1].role === "report") --end;
+    return end;
+}
+
 function textBoundary(rows, end) {
-    const previous = rows[end - 1];
+    end = stepEnd(rows, end);
+    const previous = rows[end - 1], before = stepEnd(rows, end - 1);
     let i = end - 1;
     let compaction = -1;
     while (i >= 0 && !isTurnUser(rows[i])) {
@@ -378,17 +417,19 @@ function textBoundary(rows, end) {
         user: rows[i]?.id || "",
         after: previous ? transcriptKey(previous) : "",
         note: previous?.role === "note" ? previous.text : "",
-        step: previous?.role === "note" && end > 1 ? transcriptKey(rows[end - 2]) : ""
+        step: previous?.role === "note" && before > 0 ? transcriptKey(rows[before - 1]) : ""
     };
     if (compaction >= 0) {
+        const prior = stepEnd(rows, compaction);
         edge.compaction = historyKey(rows[compaction]);
-        if (compaction && edge.compaction?.startsWith("note:"))
-            edge.compactionAfter = transcriptKey(rows[compaction - 1]);
+        if (prior && edge.compaction?.startsWith("note:"))
+            edge.compactionAfter = transcriptKey(rows[prior - 1]);
     }
     return edge;
 }
 
 function advanceBoundary(edge, row) {
+    if (row.role === "report") return;
     if (isTurnUser(row)) {
         edge.user = row.id;
         delete edge.compaction;
@@ -1159,7 +1200,37 @@ function toolSummary(name, input) {
             return arg !== "";
         });
     }
-    return cutText(tool && arg ? tool + " \u00b7 " + arg : tool || arg, 60);
+    const text = cutText(tool && arg ? tool + " \u00b7 " + arg : tool || arg, 60);
+    return arg && (tool === "shell" || tool === "subagent") ? tool + " started: " + text.slice(tool.length + 3) : text;
+}
+
+function reportRow(id, item) {
+    const meta = isObject(item) ? item.metadata : null;
+    if (!isRawID(id) || !isObject(meta) || meta.source !== "subagent" || !isSessionID(meta.childID)) return null;
+    const outcome = { completed: "completed", error: "failed", failed: "failed", cancelled: "cancelled" }[meta.state];
+    if (!outcome) return null;
+    const about = typeof item.description === "string" ? firstLine(item.description) : "";
+    const cut = cutText("subagent " + outcome + (about ? " \u00b7 " + about : ""), 60);
+    const word = outcome === "completed" ? "closed" : outcome;
+    const text = "subagent " + word + (about ? ": " + cut.slice(outcome.length + 12) : "");
+    return { id, role: "report", text, streaming: false,
+        tool: { childID: meta.childID, name: "subagent", state: outcome === "completed" ? "done" : "failed", summary: text } };
+}
+
+function deliverReport(session, id, drop) {
+    const row = session.reports?.get(id);
+    if (!row) return session;
+    const next = Object.assign({}, session, { reports: new Map(session.reports) });
+    next.reports.delete(id);
+    if (!next.reports.size) delete next.reports;
+    const key = transcriptKey(row);
+    if (drop || session.messages.some(m => transcriptKey(m) === key)) return next;
+    let end = session.messages.length;
+    while (end && session.messages[end - 1].inbox) --end;
+    next.messages = session.messages.slice(0, end).concat([row], session.messages.slice(end));
+    const source = textSource(session);
+    if (source) Object.defineProperty(next.messages, textSourceKey(), { value: { source, messages: next.messages } });
+    return next;
 }
 
 function compactionQueue(notes, tail, deferred) {
@@ -1174,14 +1245,14 @@ function saveCompactions(next, notes, tail, deferred) {
 }
 
 function completionAnchor(next, notes) {
-    const last = next.messages[next.messages.length - 1];
+    const last = next.messages[stepEnd(next.messages, next.messages.length) - 1];
     if (next.pendingTurn && (!notes.length || notes[notes.length - 1].local !== last?.id))
         return next.pendingTurn.observed || next.pendingTurn.prompt || "";
     return last ? transcriptKey(last) : "";
 }
 
 function completionEdge(next, after) {
-    const rows = next.messages, last = rows[rows.length - 1];
+    const rows = next.messages.slice(0, stepEnd(next.messages, next.messages.length)), last = rows[rows.length - 1];
     if ((last?.role === "assistant" && !last.archiveKey || last?.role === "tool")
             && (next.pendingTurn ? next.pendingTurn.observed === transcriptKey(last) : !next.staleRows?.has(last))) {
         const prior = textBoundary(rows, rows.length - 1);
@@ -1359,15 +1430,41 @@ function placeTerminal(next, deliveries) {
     return next;
 }
 
+function closeSuperseded(rows, owner, partID, ordinal, kept) {
+    const first = rows.findIndex(m => !m.archiveKey && serverMessageID(m) === owner);
+    const superseded = (m, i) => m.streaming && m.role === "assistant" && !m.archiveKey && m.id !== partID && !kept.includes(m.id)
+        && (serverMessageID(m) === owner ? !partID || Number(m.id.slice(owner.length + 1)) < ordinal : first < 0 || i < first);
+    if (!rows.some(superseded)) return rows;
+    return rows.map((m, i) => {
+        if (!superseded(m, i)) return m;
+        revokeText(m);
+        return Object.defineProperties(copyRow(m, { streaming: false }), { completedStep: { value: true }, closedFrom: { value: m } });
+    });
+}
+
+function repeatedCompletion(session, event) {
+    return isObject(event) && event.type === "session.compaction.ended" && typeof event.id === "string" && !!event.id
+        && !!session.sessionID && eventSessionID(event) === session.sessionID && !!session.completions?.has(event.id);
+}
+
 function reduceEvent(session, event, now, metadataOnly, snapshot, parts, inboxPart) {
     if (!isObject(event) || !session.sessionID || eventSessionID(event) !== session.sessionID) return session;
     const data = event.data;
+    if (event.type === "session.inbox.enqueued") {
+        const row = isObject(data.item) && data.item.type === "synthetic" ? reportRow(data.inboxID, data.item.payload) : null;
+        if (!row) return session;
+        const reports = new Map(session.reports);
+        reports.set(row.id, row);
+        return Object.assign({}, session, { reports });
+    }
     if (event.type === "session.inbox.cancelled" || event.type === "session.inbox.delivered") {
         const cancelled = event.type === "session.inbox.cancelled";
-        const result = resolveInbox(session, data.inboxID, cancelled, metadataOnly);
+        const result = deliverReport(resolveInbox(session, data.inboxID, cancelled, metadataOnly), data.inboxID, cancelled || metadataOnly);
         return cancelled || !isRawID(data.inboxID) ? result : Object.assign({}, result, { lastDeliveryID: data.inboxID });
     }
     if (event.type === "form.created" && !isObject(data.form)) return session;
+    if (repeatedCompletion(session, event)) return session;
+    const completion = event.type === "session.compaction.ended" && typeof event.id === "string" ? event.id : "";
     const origin = data.originSessionID || session.sessionID;
     const liveText = event.type === "session.text.delta" || event.type === "session.text.started";
     let step, partID, delta;
@@ -1559,6 +1656,10 @@ function reduceEvent(session, event, now, metadataOnly, snapshot, parts, inboxPa
         delete next.autoAttempt;
         next.status = "idle";
         if (metadataOnly) next.unseen = true;
+        if (completion) {
+            next.completions = new Set(session.completions).add(completion);
+            if (next.completions.size > COMPLETIONS_KEPT) next.completions.delete(next.completions.values().next().value);
+        }
         recordCompaction(next, event.type, now, metadataOnly);
         break;
     case "session.compaction.failed": {
@@ -1629,8 +1730,19 @@ function reduceEvent(session, event, now, metadataOnly, snapshot, parts, inboxPa
         clearTextContinuity(next);
     } else if (event.type === "session.step.failed" || /^session\.(compaction|reasoning)\./.test(event.type)
             || (/^session\.tool\./.test(event.type) && (!next.queuedAfter || !data.assistantMessageID))) {
+        const cursor = session.textCursor;
+        const open = !metadataOnly && next.textCursor === cursor && !session.skippedText
+            && (cursor?.state === "live" || cursor?.open) && /^session\.(tool|reasoning)\./.test(event.type)
+            && isServerID(data.assistantMessageID) && targetID(cursor.id) === data.assistantMessageID;
         closeText(next);
+        if (open) next.textCursor.open = true;
         endContinuation(next);
+    }
+    if (!metadataOnly && (event.type === "session.text.started" || event.type === "session.tool.input.started"
+            || event.type === "session.reasoning.started") && isServerID(data.assistantMessageID)) {
+        const cursor = session.textCursor;
+        const followed = cursor?.state === "live" || (cursor?.open && targetID(cursor.id) === data.assistantMessageID) ? cursor.id : "";
+        next.messages = closeSuperseded(next.messages, data.assistantMessageID, partID, data.ordinal, [followed]);
     }
     if (next.messages !== session.messages) {
         const continuing = partID && partID === session.pendingTurn?.continuing?.id && event.type !== "session.text.started";
@@ -2366,6 +2478,9 @@ function fromHistory(apiMessages, include, page) {
             if (attachmentCount(msg)) m.attachments = attachmentCount(msg);
             if (Array.isArray(msg.files) && msg.files.length) m.fileTags = fileTags(msg.files);
             out.push(m);
+        } else if (msg.type === "synthetic") {
+            const row = valid && reportRow(msg.id, msg);
+            if (row) out.push(row);
         } else if (msg.type === "compaction" && msg.status === "completed") {
             out.push({ id: msg.id, role: "note", text: "compacted", streaming: false });
         } else if (msg.type === "compaction" && (msg.status === "failed" || msg.error?.type === "compaction.unavailable")) {
@@ -2471,8 +2586,10 @@ function historySnapshot(session, before) {
     const replacements = new Map();
     const clean = invalidateTextGenerations(session, replacements);
     const local = clean.messages;
-    if (session.messages === before) before = local;
-    else if (clean !== session) before = before.map(m => replacements.get(m) || m);
+    if (session.messages === before) return { clean, before: local };
+    for (const m of session.messages)
+        if (m.closedFrom) replacements.set(m.closedFrom, replacements.get(m) || m);
+    if (replacements.size) before = before.map(m => replacements.get(m) || m);
     return { clean, before };
 }
 
@@ -3204,6 +3321,34 @@ function pendingUsers(rows, sessionID, cancelled) {
     return users;
 }
 
+function pendingReports(rows, attempt) {
+    for (const item of rows) {
+        const row = item.type === "synthetic" && reportRow(item.id, item.payload);
+        if (row && !attempt.cancelled.has(row.id) && !attempt.reports.has(row.id)) attempt.reports.set(row.id, row);
+        else if (!row && item.type !== "user") attempt.inert?.add(item.id);
+    }
+}
+
+function unresolvedDeliveries(session, page, attempt) {
+    const ids = [];
+    for (const [id, event] of attempt.changes) {
+        if (event.type !== "session.inbox.delivered" || page.rawIDs?.has(id) || attempt.inert?.has(id)) continue;
+        if (attempt.reports?.has(id) || attempt.seen?.has(id) || attempt.inbox?.get(id)?.payload) continue;
+        if (!session.messages.some(m => (m.role === "user" || m.role === "report") && m.id === id)) ids.push(id);
+    }
+    return ids.slice(-DELIVERY_READS);
+}
+
+function resolveDelivery(attempt, id, message) {
+    if (!isObject(message) || message.id !== id || !attempt.changes.has(id) || attempt.cancelled.has(id)) return;
+    if (message.type === "user" && typeof message.text === "string")
+        attempt.inbox.set(id, { id, type: "user", payload: { text: message.text, files: message.files } });
+    else if (message.type === "synthetic") {
+        const row = reportRow(id, message);
+        if (row) attempt.reports?.set(id, row);
+    }
+}
+
 function recordRecovery(attempt, messages, event, part, ended) {
     const { type, data } = event;
     if (ended || type === "session.compaction.ended" || type === "session.compaction.failed")
@@ -3221,8 +3366,17 @@ function recordRecovery(attempt, messages, event, part, ended) {
     else if (type === "session.inbox.cancelled") {
         attempt.cancelled?.add(data.inboxID);
         attempt.inbox?.delete(data.inboxID);
+        attempt.reports?.delete(data.inboxID);
+    } else if (type === "session.inbox.enqueued") {
+        const row = isObject(data.item) && data.item.type === "synthetic" ? reportRow(data.inboxID, data.item.payload) : null;
+        if (row) attempt.reports?.set(row.id, row);
+        else if (data.item?.type !== "user") attempt.inert?.add(data.inboxID);
     } else if (type.startsWith("session.tool."))
         attempt.changes.set(JSON.stringify([type, data.assistantMessageID, data.id]), event);
+    if (type === "session.reasoning.started" && isServerID(data.assistantMessageID))
+        attempt.boundary = { owner: data.assistantMessageID, later: [] };
+    else if (part && attempt.boundary && type !== "session.text.ended")
+        attempt.boundary.later.push(part);
 }
 
 function inboxMessage(id, payload, prior) {
@@ -3256,7 +3410,15 @@ function recoverTranscript(session, page, attempt) {
             return copyRow(row, { streaming: true, text });
         });
     }
-    const known = new Set(result.messages.filter(row => row.role === "user").map(row => row.id));
+    const known = new Set(result.messages.filter(row => row.role === "user" || row.role === "report").map(row => row.id));
+    if (attempt.reports) {
+        const waiting = new Map();
+        attempt.reports.forEach((row, id) => {
+            if (!changes.has(id) && !attempt.cancelled.has(id) && !known.has(id)) waiting.set(id, row);
+        });
+        if (waiting.size) result.reports = waiting;
+        else delete result.reports;
+    }
     let covered = page.earlier ? Array.from(changes.keys()).filter(id => known.has(id)).length : 0;
     for (const [id, event] of changes) {
         if (event.type === "session.inbox.delivered") {
@@ -3266,6 +3428,11 @@ function recoverTranscript(session, page, attempt) {
             }
             if (covered) continue;
             delete result.actionTurn;
+            const report = attempt.reports?.get(id) || attempt.seen?.get(id);
+            if (report) {
+                result.messages = result.messages.concat(report);
+                continue;
+            }
             const payload = inbox.get(id)?.payload;
             const prior = !payload && session.messages.find(m => m.role === "user" && m.id === id);
             if (payload || prior)
@@ -3295,6 +3462,14 @@ function recoverTranscript(session, page, attempt) {
         const tail = result.messages[result.messages.length - 1];
         if (page.earlier && tail?.id === part.id && !changes.has(tail.turnUser))
             result.messages[result.messages.length - 1] = copyRow(tail, { turnUser: "" });
+    }
+    if (attempt.boundary) {
+        const { owner, later } = attempt.boundary;
+        const raw = Array.from(page.rawIDs || []), at = raw.indexOf(owner);
+        const hidden = at >= 0 && !result.messages.some(m => !m.archiveKey && serverMessageID(m) === owner);
+        const followed = part && targetID(part.id) === owner ? part.id : "";
+        const kept = result.messages.filter(m => m.id === followed || (hidden && !(raw.indexOf(serverMessageID(m)) < at))).map(m => m.id);
+        result.messages = closeSuperseded(result.messages, owner, "", 0, later.concat(kept));
     }
     const queued = [];
     for (const item of inbox.values()) {
@@ -3728,6 +3903,7 @@ function groupModels(apiModels, providers) {
     (Array.isArray(providers) ? providers : []).forEach(function (p) { names[p.id] = p.name; });
     const groups = [], byProvider = {};
     (Array.isArray(apiModels) ? apiModels : []).filter(usableModel).forEach(function (m) {
+        if (m.status === "deprecated") return;
         let group = byProvider[m.providerID];
         if (!group) {
             group = byProvider[m.providerID] = { providerID: m.providerID, name: names[m.providerID] || m.providerID, models: [] };
@@ -3833,7 +4009,7 @@ function parseTab(entry, seen) {
 }
 
 function parseState(text) {
-    const empty = { active: 0, detached: false, tabs: [] };
+    const empty = { active: 0, detached: false, pinned: true, tabs: [] };
     let raw;
     try {
         raw = JSON.parse(text);
@@ -3849,14 +4025,15 @@ function parseState(text) {
         if (i === raw.active) active = tabs.length;
         tabs.push(tab);
     });
-    return { active: active, detached: raw.detached === true, tabs: tabs };
+    return { active: active, detached: raw.detached === true, pinned: raw.pinned !== false, tabs: tabs };
 }
 
-function serializeState(sessions, active, detached) {
+function serializeState(sessions, active, detached, pinned) {
     return JSON.stringify({
         version: 1,
         active: active,
         detached: !!detached,
+        pinned: pinned !== false,
         tabs: sessions.map(function (s) {
             return s.sessionID ? { sessionID: s.sessionID } : { draft: { directory: s.directory, model: s.model } };
         }),
@@ -3878,7 +4055,7 @@ function hasMessageID(record) {
 function serverMessageID(message) {
     if (!isObject(message) || typeof message.id !== "string") return "";
     if (message.role === "tool") return isServerID(message.messageID) ? message.messageID : "";
-    if (message.role === "user" || message.role === "note" || message.role === "error") return isRawID(message.id) ? message.id : "";
+    if (["user", "note", "error", "report"].includes(message.role)) return isRawID(message.id) ? message.id : "";
     return message.role === "assistant" ? targetID(message.id) : "";
 }
 
@@ -4116,7 +4293,7 @@ function editInsertion(draft, text) {
 function menuItems(message, busy, acting, staged, selection, earlier) {
     if (!isObject(message) || message.streaming) return [];
     const role = message.role;
-    if (role !== "user" && role !== "assistant" && role !== "tool" && role !== "error") return [];
+    if (!["user", "assistant", "tool", "error", "report"].includes(role)) return [];
     const why = busy ? "The session is busy" : acting ? "Another action is still running for this session"
         : message.inbox ? "Wait for this message to be delivered."
         : !serverMessageID(message) ? "The message has not reached the server yet"
@@ -4435,8 +4612,9 @@ if (typeof module !== "undefined") {
         messageIndex, actionPlan, menuItems, truncateBefore, menuPlacement, permissionOf, asksOf, askedInto, revertOf,
         pruneAnswered, targetID, attachmentCount, revertStageBody, revertNext, statusReason, forkLanding, sessionPath,
         permissionPath, editInsertion, menuStep, sendBlock, visible, permissionView, askerLabel, cardButtons, pressCounts,
-        historyPagePath, historyPage, transcriptKey, prependHistory, prependPage, refreshHistory, pauseTranscript, resumeTranscript, evictTranscripts,
+        historyPagePath, historyPage, transcriptKey, prependHistory, prependPage, refreshHistory, pauseTranscript, resumeTranscript, recoverTranscript, recordRecovery, pendingUsers, pendingReports, unresolvedDeliveries, resolveDelivery, DELIVERY_READS, repeatedCompletion, COMPLETIONS_KEPT, textPartID, evictTranscripts,
         ARM_MS, ACTION_MS, REVIEW_CHARS, REVIEW_LINES,
         IPC_REPLY_MAX, IPC_TEXT_HEAD, ipcCut, ipcSession, ipcMessages, ipcMessageText,
+        activeAgents, activeShells, activityLabel, elapsedLabel,
     };
 }

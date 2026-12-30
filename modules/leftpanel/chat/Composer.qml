@@ -219,7 +219,23 @@ Item {
             .map(m => ({id:m.id,mention:{start:m.start-offset,end:m.end-offset,text:"@" + m.id}}));
     }
 
-    function suggestionKey(event: var): bool {
+    function inputKey(event: var): bool {
+        const mods = event.modifiers & ~Qt.KeypadModifier;
+        if (event.key === Qt.Key_C && mods === Qt.ControlModifier) {
+            if (!event.isAutoRepeat)
+                input.clear();
+            return true;
+        }
+        if (event.key === Qt.Key_C && mods === (Qt.ControlModifier | Qt.ShiftModifier)) {
+            input.copy();
+            return true;
+        }
+        if ((event.key === Qt.Key_Home || event.key === Qt.Key_End) && !(mods & (Qt.AltModifier | Qt.MetaModifier))) {
+            const end = event.key === Qt.Key_End ? input.length : 0;
+            if (mods & Qt.ShiftModifier) input.moveCursorSelection(end);
+            else input.cursorPosition = end;
+            return true;
+        }
         if (!card && !popup.visible && (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)) {
             const forward = event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier);
             input.nextItemInFocusChain(forward).forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason);
@@ -254,7 +270,8 @@ Item {
     readonly property bool canSend: Opencode.connection === "online" && !!session
     readonly property string action: files.length ? "send" : State.composer(P.isBusy(session?.status), Opencode.waitingCount, field.text)
 
-    signal sent()
+    signal aboutToSend()
+    signal sent(Item source, string text)
 
     implicitHeight: content.implicitHeight + 14 + Theme.ui.mainBarHairWidth + strip.height
 
@@ -298,11 +315,12 @@ Item {
             txt += tags[i];
             return {uri:f.uri, name:f.name, mention:{start, end:txt.length, text:tags[i]}};
         });
+        root.aboutToSend();
         if (Opencode.send(txt, attachments(), payload) === false)
             return;
+        root.sent(field, field.text.trim() || tags.join(" "));
         files = [];
         field.text = "";
-        root.sent();
     }
 
     Rectangle {
@@ -315,6 +333,8 @@ Item {
         radius: Theme.ui.radius.md
         color: Colors.raised
         border.color: Colors.hair
+
+        PanelReveal { target: popup }
 
         ListView {
             id: list
@@ -346,34 +366,14 @@ Item {
         color: Colors.hair
     }
 
-    ListView {
+    PanelAttachments {
         id: strip
         x: content.x
         width: content.width
         anchors.bottom: content.top
-        height: count ? 32 : 0
-        orientation: ListView.Horizontal
-        spacing: 5
-        clip: true
         model: root.tags
-        delegate: PanelLabelButton {
-            required property int index
-            required property string modelData
-            intent: "removeFile"
-            targetKey: String(index)
-            layoutPreset: PanelTheme.Caption
-            text: modelData + "  ×"
-            Accessible.name: "Remove " + modelData + ": " + (root.files[index]?.name || "")
-            id: tag
-            ToolTip {
-                visible: tag.hovered
-                contentItem: StyledText {
-                    text: root.files[tag.index]?.name || ""
-                    textFormat: Text.PlainText
-                }
-            }
-            onClicked: root.removeFile(index)
-        }
+        files: root.files
+        onRemoved: index => root.removeFile(index)
     }
 
     RowLayout {
@@ -388,7 +388,8 @@ Item {
 
         StyledTextArea {
             id: field
-            border.color: root.input.activeFocus ? PanelTheme.primary : Colors.lineOn
+            objectName: "composerField"
+            border.color: root.input.activeFocus ? Qt.darker(PanelTheme.primary, 1 / 0.6) : Colors.lineOn
             border.width: root.input.activeFocus ? 3 : 1
             textArea.selectionColor: Colors.primary
             textArea.selectedTextColor: Colors.fgPrimary
@@ -396,7 +397,7 @@ Item {
             Layout.alignment: Qt.AlignBottom
             enabled: root.canSend
             submitOnAutoRepeat: false
-            handleKey: root.suggestionKey
+            handleKey: root.inputKey
             onTextChanged: {
                 if (root.saveDraft) root.draft.text = text;
                 root.trackEdits(text);
@@ -416,26 +417,9 @@ Item {
         }
     }
 
-    DropArea {
+    PanelFileDrop {
         anchors.fill: parent
         enabled: root.canSend && root.allowSuggestions && !root.reading
-        onEntered: drag => drag.accepted = drag.hasUrls && drag.urls.length > 0
-        onDropped: drop => {
-            if (!drop.hasUrls || !drop.urls.length) return;
-            const urls = Array.from(drop.urls, url => String(url));
-            if (!urls.every(url => url.startsWith("file:"))) {
-                Opencode.toast("Drop local files here");
-                return;
-            }
-            drop.accept(Qt.CopyAction);
-            root.readFiles(urls);
-        }
-        Rectangle {
-            anchors.fill: parent
-            visible: parent.containsDrag
-            radius: Theme.ui.radius.sm
-            border.color: PanelTheme.primary
-            color: Qt.alpha(PanelTheme.primary, 0.08)
-        }
+        onFiles: urls => root.readFiles(urls)
     }
 }

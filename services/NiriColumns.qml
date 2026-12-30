@@ -40,7 +40,9 @@ Singleton {
             }
             if (w.tileWidth > c.width) c.width = w.tileWidth;
             if (w.urgent) c.urgent = true;
-            if (w.focused) { c.focused = true; e.focusedColumn = w.column; c.tilePosX = w.tilePosX; }
+            if (Number.isFinite(w.tilePosX) && (w.focused || !Number.isFinite(c.tilePosX)))
+                c.tilePosX = w.tilePosX;
+            if (w.focused) { c.focused = true; e.focusedColumn = w.column; }
         }
         const result = ({});
         for (const key in out) {

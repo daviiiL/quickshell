@@ -24,16 +24,6 @@ Item {
     readonly property var noSliver: ({ column: ({ urgent: false, iconPath: "", appId: "" }), x: 0, w: 0, tone: "off", wide: false, ordinal: 0 })
     property Item hoverSliver: null
 
-    function fitView(xs, widths, fi): real {
-        const n = widths.length;
-        const total = n ? xs[n - 1] + widths[n - 1] : 0;
-        const prev = root.viewByWs[root.wsId]?.viewX ?? 0;
-        if (fi < 0) return L.clamp(prev, 0, Math.max(0, total - root.viewWidth));
-        const fc = root.entry.columns[fi];
-        if (Number.isFinite(fc.tilePosX)) return xs[fi] - fc.tilePosX;
-        return L.viewOffset(prev, xs[fi], widths[fi], root.viewWidth, total);
-    }
-
     function unfocusedRange(xs, viewX): var {
         const n = xs.length;
         const kept = root.viewByWs[root.wsId]?.start;
@@ -51,7 +41,8 @@ Item {
         const widths = cols.map(c => c.width);
         const xs = L.columnX(widths, Theme.ui.niriColumnGap);
         const fi = root.entry.focusedColumn > 0 ? cols.findIndex(c => c.index === root.entry.focusedColumn) : -1;
-        const viewX = root.fitView(xs, widths, fi);
+        const view = L.viewport(cols, xs, fi, root.viewWidth, root.viewByWs[root.wsId]?.viewX ?? 0);
+        const viewX = view.viewX;
         const r = fi >= 0 ? L.windowRange(n, fi, root.cap) : root.unfocusedRange(xs, viewX);
         const sub = cols.slice(r.start, r.end);
         const sw = L.sliverWidths(sub.map(c => c.width), root.viewWidth, root.ribbonW,
@@ -65,10 +56,7 @@ Item {
             tone: r.start + i === fi ? "focus"
                 : (L.visibleFraction(xs[r.start + i], c.width, viewX, root.viewWidth) >= 0.5 ? "on" : "off")
         }));
-        const urgentL = cols.slice(0, r.start).some(c => c.urgent);
-        const urgentR = cols.slice(r.end).some(c => c.urgent);
-        return { slivers: slivers, count: n, used: sw.used, hiddenL: r.start > 0, hiddenR: r.end < n,
-                 urgentL: urgentL, urgentR: urgentR, viewX: viewX, start: r.start };
+        return Object.assign(view, { slivers, count: n, used: sw.used, start: r.start });
     }
 
     // Window ids whose icon is drawn as a sliver right now; the Dock hides these.
@@ -158,32 +146,27 @@ Item {
     }
 
     component EdgeDot: Rectangle {
-        property bool lit: false
-        property bool ring: false
+        property bool urgent: false
         width: Theme.ui.mainBarRibbonEdgeDot
         height: Theme.ui.mainBarRibbonEdgeDot
         radius: width / 2
         anchors.verticalCenter: parent.verticalCenter
-        color: lit ? Colors.live : Colors.barAccent
-        opacity: lit ? 1.0 : 0.5
-        border.width: ring ? Theme.ui.mainBarHairWidth : 0
-        border.color: Colors.barAccent
-        Behavior on color   { ColorAnimation  { duration: Theme.anim.durations.xs } }
-        Behavior on opacity { NumberAnimation { duration: Theme.anim.durations.xs } }
+        color: urgent ? Colors.error : Colors.live
+        Behavior on color { ColorAnimation { duration: Theme.anim.durations.xs } }
     }
 
     EdgeDot {
         anchors.right: parent.left
         anchors.rightMargin: Theme.ui.mainBarRibbonEdgeDotGap
-        lit: root.geom.hiddenL
-        ring: root.geom.hiddenL && root.geom.urgentL
+        visible: root.geom.hiddenL
+        urgent: root.geom.urgentL
     }
 
     EdgeDot {
         anchors.left: parent.right
         anchors.leftMargin: Theme.ui.mainBarRibbonEdgeDotGap
-        lit: root.geom.hiddenR
-        ring: root.geom.hiddenR && root.geom.urgentR
+        visible: root.geom.hiddenR
+        urgent: root.geom.urgentR
     }
 
     Repeater {

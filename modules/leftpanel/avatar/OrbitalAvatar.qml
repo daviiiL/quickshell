@@ -80,11 +80,6 @@ Item {
                 return "rgba(" + Math.round(a[0]) + "," + Math.round(a[1]) + "," + Math.round(a[2]) + "," + al + ")";
             }
 
-            ctx.fillStyle = AC((Shapes.showsCore(st) ? 1 : 0) * (0.55 + 0.3 * Math.sin(t * 0.003)));
-            ctx.beginPath();
-            ctx.arc(cx, cy, 3, 0, Math.PI * 2);
-            ctx.fill();
-
             const parts = root.particles, goals = root.targets;
             for (let i = 0; i < goals.length; i++) {
                 const p = parts[i], g = goals[i], tailed = g.length > 4;

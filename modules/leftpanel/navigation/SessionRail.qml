@@ -17,6 +17,8 @@ Rectangle {
     property var modelInfo: ({})
     property string view: "chat"
     property bool effortOpen: false
+    property bool blocked: false
+    property Item focused: null
 
     readonly property Item effortButton: effort
     readonly property Flickable actionViewport: actionScroll
@@ -35,9 +37,6 @@ Rectangle {
 
     property var groupLabels: ({})
     property string firstGroup: ""
-    property var arm: Rail.disarmed()
-    readonly property int armedKey: arm.key
-    readonly property int armedIndex: arm.index
     property int shownKey: 0
     property real shownY: 0
 
@@ -88,7 +87,6 @@ Rectangle {
         }
         root.groupLabels = labels;
         root.firstGroup = want.length ? want[0].group : "";
-        root.armEvent({ type: "entries", keys: Opencode.sessions.map(s => s.key) });
         root.reveal();
     }
 
@@ -111,13 +109,6 @@ Rectangle {
             root.shownY = list.contentY;
             return;
         }
-    }
-
-    function armEvent(event: var): int {
-        const next = Rail.armNext(root.arm, event);
-        if (next !== root.arm)
-            root.arm = next;
-        return next.fire;
     }
 
     function activateKey(key: int): void {
@@ -145,23 +136,25 @@ Rectangle {
 
     function closeSession(): void {
         const s = Opencode.activeSession;
-        const key = root.armEvent({ type: "click", t: Date.now(), activeKey: s ? s.key : 0, activeIndex: Opencode.activeIndex });
-        const index = key ? P.indexOfKey(Opencode.sessions, key) : -1;
+        const index = s ? P.indexOfKey(Opencode.sessions, s.key) : -1;
         if (index >= 0)
             Opencode.deleteSession(index);
     }
 
     onActiveKeyChanged: {
-        armEvent({ type: "active", activeKey: activeKey });
+        closeHold.cancel();
         reveal();
     }
-    Component.onCompleted: sync()
-    onShownChanged: {
-        if (shown)
-            sync();
-        else
-            armEvent({ type: "hidden" });
+    onViewChanged: closeHold.cancel()
+    onEffortOpenChanged: closeHold.cancel()
+    onBlockedChanged: closeHold.cancel()
+    Window.onActiveFocusItemChanged: {
+        if (focused)
+            closeHold.cancel();
+        focused = Window.activeFocusItem;
     }
+    Component.onCompleted: sync()
+    onShownChanged: if (shown) sync()
 
     color: PanelTheme.rail
 
@@ -170,16 +163,12 @@ Rectangle {
         function onSessionsChanged(): void {
             root.sync();
         }
-        function onDetachedChanged(): void {
-            root.armEvent({ type: "hidden" });
+        function onParentsChanged(): void {
+            root.sync();
         }
-    }
-
-    Timer {
-        interval: 100
-        repeat: true
-        running: root.shown && root.armedKey !== 0
-        onTriggered: root.armEvent({ type: "tick", t: Date.now() })
+        function onDetachedChanged(): void {
+            closeRow.resetPress();
+        }
     }
 
     ListView {
@@ -447,10 +436,31 @@ Rectangle {
             }
 
             ActionRow {
+                objectName: "pinDock"
+                intent: Opencode.dockPinned ? "unpinDock" : "pinDock"
+                visible: !Opencode.detached
+                onTriggered: Opencode.setDockPinned(!Opencode.dockPinned)
+            }
+
+            ActionRow {
+                id: closeRow
+                objectName: "closeSession"
                 intent: "deleteSession"
-                armed: root.armedKey !== 0
                 enabled: !!root.session
-                onTriggered: root.closeSession()
+                Accessible.description: "Hold Space or Enter for two seconds to clear"
+                onTriggered: {
+                    if (assisted)
+                        forceActiveFocus();
+                    Opencode.toast(assisted ? Accessible.description : "Hold to clear");
+                }
+
+                PanelHold {
+                    id: closeHold
+                    objectName: "closeHold"
+                    button: closeRow
+                    live: root.shown
+                    onHeld: root.closeSession()
+                }
             }
 
             ActionRow {

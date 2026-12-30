@@ -12,6 +12,7 @@ PopupSurface {
     property bool blockWheel: false
     required property var entries
     property int current: -1
+    readonly property PanelReveal reveal: PanelReveal { target: root }
     signal dismissed()
     signal activated(int index)
 
@@ -62,6 +63,7 @@ PopupSurface {
                 break;
             }
         }
+        if (!target?.visible || !target.enabled) target = review.shown ? review.firstStop : review.returnTo;
         if (target?.visible && target.enabled) target.forceActiveFocus();
     }
 

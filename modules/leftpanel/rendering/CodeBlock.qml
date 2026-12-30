@@ -348,9 +348,12 @@ Rectangle {
             onActiveFocusChanged: if (!activeFocus) deselect()
             onSelectedTextChanged: if (root.liveText && selectionStart !== selectionEnd) root.hold()
             Keys.onPressed: event => {
-                if ((root.literal || root.block.kind === "code") && edit.selectionStart < edit.selectionEnd && event.matches(StandardKey.Copy)) {
+                if (Actions.isSelectionCopy(event, edit)) {
                     event.accepted = true;
-                    root.copyRequested(root.applied.slice(edit.selectionStart, edit.selectionEnd));
+                    if (root.literal || root.block.kind === "code")
+                        root.copyRequested(root.applied.slice(edit.selectionStart, edit.selectionEnd));
+                    else
+                        edit.copy();
                     return;
                 }
                 Actions.forwardTyping(event, root)

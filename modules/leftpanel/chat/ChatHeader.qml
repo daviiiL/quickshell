@@ -12,7 +12,8 @@ Item {
 
     property var session: null
     property int count: 0
-    signal showAgents()
+    property int shells: 0
+    signal showAgents(bool keyboard)
     signal back()
 
     implicitHeight: column.implicitHeight + 23
@@ -38,11 +39,11 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: 13
         anchors.verticalCenter: parent.verticalCenter
-        visible: root.count > 0
+        visible: !!root.session
         intent: "agents"
-        text: "Subagents · " + root.count + " active  ▾"
+        text: "Activity · " + (root.count + root.shells || "none") + "  ▾"
         layoutPreset: PanelTheme.Composer
-        onTriggered: root.showAgents()
+        onTriggered: root.showAgents(keyed)
     }
 
     Column {

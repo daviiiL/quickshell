@@ -44,7 +44,7 @@ function reading(rem, wide) {
         headings: [heading(22, 30), heading(18, 26), heading(16, 24)],
         strongWeight: 650, gap: scale(wide ? 18 : 11, rem), sectionGap: scale(wide ? 24 : 18, rem),
         body: { px: scale(wide ? 15 : 14, rem), lineHeight: scale(wide ? 25 : 23, rem) }, listHeight: scale(wide ? 28 : 26, rem),
-        cell: { lineHeight: scale(28, rem) }
+        cell: { lineHeight: scale(36, rem), headerWeight: 600 }
     };
 }
 

@@ -6,15 +6,17 @@ import QtQuick.Layouts
 import qs.common
 import qs.widgets
 import "../controls"
+import "../../../common/TypeScale.js" as TS
 
 Item {
     id: root
 
     required property var block
     readonly property var cells: block.columns
-    readonly property int inset: 12
+    readonly property int inset: TS.scale(14, Theme.font.rem)
     readonly property int rowHeight: PanelTheme.reading.cell.lineHeight
-    readonly property int headerHeight: cells[0].lines.length * rowHeight + 6
+    readonly property int headerHeight: cells[0].lines.length * rowHeight
+    readonly property int shift: Math.round((rowHeight - metrics.height) / 2)
     readonly property real naturalWidth: Math.ceil(grid.implicitWidth) + 2 * inset
     readonly property bool wide: flick.contentWidth > flick.width
     property alias scroll: flick.contentX
@@ -23,6 +25,11 @@ Item {
     signal typed(string text)
 
     implicitHeight: flick.height + (wide && flick.ScrollBar.horizontal ? flick.ScrollBar.horizontal.height + 2 : 0)
+
+    FontMetrics {
+        id: metrics
+        font: Theme.font.fonts.body
+    }
 
     Rectangle {
         width: root.width
@@ -45,7 +52,7 @@ Item {
         model: root.block.breaks ?? []
         Rectangle {
             required property int modelData
-            y: root.headerHeight + 3 + modelData * root.rowHeight
+            y: root.headerHeight + modelData * root.rowHeight
             x: 1
             width: root.width - 2
             height: 1
@@ -54,19 +61,20 @@ Item {
     }
 
     Rectangle {
+        x: 1
         y: root.headerHeight
-        width: root.width
+        width: root.width - 2
         height: 1
         visible: flick.height > y
-        color: root.visible ? Colors.hairHot : "transparent"
+        color: root.visible ? Colors.lineOn : "transparent"
     }
 
     Flickable {
         id: flick
         width: root.width
-        height: grid.implicitHeight + 6
+        height: grid.implicitHeight
         contentWidth: root.naturalWidth
-        contentHeight: grid.implicitHeight
+        contentHeight: height
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.HorizontalFlick
@@ -87,10 +95,10 @@ Item {
         GridLayout {
             id: grid
             x: root.inset
-            y: 3
+            y: -root.shift
             width: Math.max(implicitWidth, flick.width - 2 * root.inset)
-            columnSpacing: 24
-            rowSpacing: 6
+            columnSpacing: TS.scale(28, Theme.font.rem)
+            rowSpacing: 1
 
             Repeater {
                 id: columns
@@ -103,6 +111,7 @@ Item {
                     Layout.row: document.row
                     Layout.column: document.col
                     Layout.alignment: Qt.AlignLeft | Qt.AlignTop
+                    Layout.fillWidth: true
                     implicitWidth: Math.max(1, Math.ceil(edit.implicitWidth))
                     implicitHeight: edit.implicitHeight
 
@@ -112,6 +121,8 @@ Item {
                         block: cell.document
                         role: cell.document.row ? "body" : "bodyStrong"
                         wrap: TextEdit.NoWrap
+                        horizontalAlignment: cell.document.align === "right" ? TextEdit.AlignRight
+                            : cell.document.align === "center" ? TextEdit.AlignHCenter : TextEdit.AlignLeft
                         onLinkActivated: link => root.linkActivated(link)
                         onTyped: text => root.typed(text)
                     }

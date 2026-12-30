@@ -20,6 +20,37 @@ function viewOffset(prevX, fx, fw, viewW, total) {
     return clamp(v, 0, Math.max(0, total - viewW));
 }
 
+function viewport(cols, xs, fi, viewW, prevX) {
+    const n = cols.length;
+    const total = n ? xs[n - 1] + cols[n - 1].width : 0;
+    const measured = c => Number.isFinite(c.tilePosX) && c.width > 0;
+    const visible = c => measured(c) && c.tilePosX < viewW && c.tilePosX + c.width > 0;
+    let anchor = fi >= 0 && visible(cols[fi]) ? fi : cols.findIndex(visible);
+    if (anchor < 0) anchor = fi >= 0 && measured(cols[fi]) ? fi : cols.findIndex(measured);
+    let viewX = prevX;
+    if (anchor >= 0) viewX = xs[anchor] - cols[anchor].tilePosX;
+    else if (fi >= 0 && (xs[fi] < prevX || xs[fi] + cols[fi].width > prevX + viewW))
+        viewX = viewOffset(prevX, xs[fi], cols[fi].width, viewW, total);
+    else if (!n || prevX >= total || prevX + viewW <= 0)
+        viewX = clamp(prevX, 0, Math.max(0, total - viewW));
+
+    let hiddenL = false, hiddenR = false, urgentL = false, urgentR = false;
+    for (let i = 0; n > 1 && viewW > 0 && i < n; ++i) {
+        const c = cols[i];
+        if (c.width <= 0) continue;
+        const x = Number.isFinite(c.tilePosX) ? c.tilePosX : xs[i] - viewX;
+        if (x < 0) {
+            hiddenL = true;
+            if (c.urgent) urgentL = true;
+        }
+        if (x + c.width > viewW) {
+            hiddenR = true;
+            if (c.urgent) urgentR = true;
+        }
+    }
+    return { viewX, hiddenL, hiddenR, urgentL, urgentR };
+}
+
 function visibleFraction(cx, cw, viewX, viewW) {
     if (cw <= 0) return 0;
     const a = Math.max(cx, viewX), z = Math.min(cx + cw, viewX + viewW);
@@ -42,4 +73,4 @@ function sliverWidths(widths, viewW, ribbonW, minW, gap) {
 }
 
 if (typeof module !== "undefined")
-    module.exports = { windowRange, columnX, viewOffset, visibleFraction, sliverWidths };
+    module.exports = { windowRange, columnX, viewOffset, viewport, visibleFraction, sliverWidths };

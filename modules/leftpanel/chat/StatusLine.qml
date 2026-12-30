@@ -6,6 +6,7 @@ import "../PanelState.js" as State
 import QtQuick.Layouts
 import qs.common
 import qs.services
+import qs.modules.mainbar
 import qs.widgets
 import "../../../services/OpencodeProtocol.js" as P
 
@@ -15,9 +16,12 @@ Item {
     property var session: null
     property var modelInfo: ({})
     property int agentCount: 0
-    signal showAgents()
+    property int shellCount: 0
+    readonly property int activity: agentCount + shellCount
+    signal showAgents(bool keyboard)
 
     readonly property string connection: Opencode.connection
+    readonly property bool showOnline: Opencode.online && !activity && !Opencode.canRetryHistory && !syncing
     readonly property string sessionStatus: session ? session.status : ""
     readonly property bool waiting: !!session && !!(session.permission || session.form)
     readonly property var context: P.contextSummary(session ? session.usage : null)
@@ -57,12 +61,17 @@ Item {
 
         PanelLabelButton {
             objectName: "agentCount"
-            visible: root.agentCount > 0 && !Opencode.canRetryHistory
+            visible: root.activity > 0 && !Opencode.canRetryHistory
             intent: "agents"
             layoutPreset: PanelTheme.Pager
             theme: PanelTheme.Primary
-            text: root.agentCount + (root.agentCount === 1 ? " subagent" : " subagents")
-            onTriggered: root.showAgents()
+            text: P.activityLabel(root.agentCount,root.shellCount,"subagent"," · ")
+            onTriggered: root.showAgents(keyed)
+        }
+
+        LiveDot {
+            objectName: "onlineDot"
+            visible: root.showOnline
         }
 
         Row {
@@ -96,10 +105,10 @@ Item {
 
         StyledText {
             role: "caption"
-            visible: !root.agentCount || Opencode.canRetryHistory || root.syncing || !Opencode.online
-            caps: true
+            visible: !root.activity || Opencode.canRetryHistory || root.syncing || !Opencode.online
+            caps: !root.showOnline
             textFormat: Text.PlainText
-            text: Opencode.online && !Opencode.canRetryHistory && !root.syncing ? root.connection : root.label
+            text: root.showOnline ? "Connected with OC agent" : root.label
             color: Colors.inkDim
             PanelButton {
                 anchors.fill: parent

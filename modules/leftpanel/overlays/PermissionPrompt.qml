@@ -16,6 +16,8 @@ PanelSurface {
     property Item returnTo: null
     property bool blocked: false
 
+    PanelReveal { target: root }
+
     readonly property Item firstStop: body
     readonly property var permission: session ? session.permission : null
     readonly property int queued: session ? P.asksOf(session).length : 0
@@ -44,20 +46,47 @@ PanelSurface {
     readonly property real gutter: Math.max(Math.ceil(markSize.advanceWidth), Theme.font.icons.sm)
     readonly property real stepSize: Theme.font.roles.caption.lineHeight
     readonly property real minimumBodyHeight: 3 * stepSize + 2 * rows.spacing
-    readonly property real fixedHeight: 22 + head.height + 6 + 8 + foot.height
+    readonly property bool questionnaire: !!form && questions.supported
+    readonly property real fixedHeight: 26 + head.height + (questionnaire ? 4 : 8) + 10 + foot.height
+    readonly property real bodyLimit: Math.max(0, Math.min(320, maxHeight - fixedHeight))
+    radius: 12
+    color: Colors.raised
+    border.width: 1
+    border.color: questionnaire && body.activeFocus ? Colors.lineOn : Colors.line
 
     function refresh(): void {
         armedFor = "";
         view = P.permissionView(shown ? permission : null, P.REVIEW_CHARS, P.REVIEW_LINES);
         body.cancelFlick();
         body.contentY = 0;
-        if (body.activeFocus || once.activeFocus || always.activeFocus || reject.activeFocus || other.activeFocus) {
+        if (focusInside) {
             if (shown && cardKey)
                 body.forceActiveFocus();
             else if (returnTo)
                 returnTo.forceActiveFocus();
         }
         rearm();
+    }
+
+    property bool focusInside: false
+
+    function noteFocus(): void {
+        const item = Window.window?.activeFocusItem ?? null;
+        for (let at = item; at; at = at.parent) {
+            if (at === root) {
+                focusInside = true;
+                return;
+            }
+        }
+        for (let at = root.parent; at; at = at.parent) {
+            if (at === item) return;
+        }
+        if (item) focusInside = false;
+    }
+
+    Connections {
+        target: root.Window.window
+        function onActiveFocusItemChanged(): void { root.noteFocus(); }
     }
 
     function rearm(): void {
@@ -88,14 +117,34 @@ PanelSurface {
 
     function step(from: Item, delta: int): void {
         const stops = [body].concat(questions.stops(),[once, always, reject, back, next, submit, other]).filter(item => item.visible);
+        const reason = delta > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason;
+        if (from.focusedIndex && from.go(from.focusedIndex() + delta, reason)) return;
         const at = stops.indexOf(from) + delta;
         const to = at >= 0 && at < stops.length ? stops[at] : root.returnTo;
-        if (to)
-            to.forceActiveFocus(delta > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason);
+        if (to?.go)
+            to.go(delta > 0 ? 0 : to.count - 1, reason);
+        else if (to)
+            (to.input ?? to).forceActiveFocus(reason);
     }
 
     function scroll(by: real): void {
         body.contentY = Math.max(0, Math.min(Math.max(0, body.contentHeight - body.height), body.contentY + by));
+    }
+
+    function show(item: Item): void {
+        let y = item.mapToItem(body,0,0).y, height = item.height;
+        if (height > body.height && item.input) {
+            const caret = item.input.cursorRectangle;
+            y = item.input.mapToItem(body,0,caret.y).y;
+            height = caret.height;
+        }
+        if (height > body.height || y < 0) root.scroll(y);
+        else if (y + height > body.height) root.scroll(y + height - body.height);
+    }
+
+    function follow(): void {
+        recheckEnd();
+        if (questions.editor) show(questions.editor);
     }
 
     onCardKeyChanged: {
@@ -139,9 +188,34 @@ PanelSurface {
         text: String(Math.max(1, Math.min(root.view.count, P.REVIEW_LINES)))
     }
 
-    component CardButton: PanelLabelButton {
+    component CardButton: PanelButton {
         id: button
-
+        readonly property bool primaryAction: ["once","submit","next"].includes(intent)
+        readonly property bool ghost: intent === "cancel"
+        implicitWidth: label.implicitWidth + 26
+        height: 28
+        radius: 8
+        color: !available ? Colors.well : primaryAction ? Colors.primary : hovered || down ? Colors.well : "transparent"
+        border.width: 1
+        border.color: !available ? Colors.line : ghost || primaryAction ? "transparent" : Colors.lineOn
+        StyledText {
+            id: label
+            anchors.centerIn: parent
+            role: "bodyStrong"
+            textFormat: Text.PlainText
+            text: button.text
+            color: !button.available ? Colors.inkDimmer : button.primaryAction ? Colors.fgPrimary
+                : button.ghost && !button.hovered ? Colors.inkDim : Colors.fgSurface
+        }
+        Rectangle {
+            visible: button.activeFocus
+            anchors.fill: parent
+            anchors.margins: -4
+            radius: 12
+            color: "transparent"
+            border.width: 2
+            border.color: Colors.primary
+        }
         readonly property string decision: ["once", "always", "reject"].includes(intent) ? intent : ""
         visible: !!root.permission
         usable: !!root.can[intent]
@@ -159,12 +233,15 @@ PanelSurface {
         onRejected: {
             if (root.sent && decision && root.sent !== intent)
                 Opencode.toast("Already answered “" + root.sent + "”. Your “" + intent + "” was not sent.");
+            else if (intent === "submit" && questions.saveFailed)
+                Opencode.toast("The screenshot was not saved. Paste it again or change that answer.");
         }
         onTriggered: action => {
             if (decision) root.reply(action);
             else if (action === "stop" && root.form && root.armed) Opencode.stop();
-            else if (root.form && root.armed && (action === "cancel" || (action === "submit" && questions.answer)))
-                Opencode.answerForm(root.form, action === "cancel" ? null : questions.answer);
+            else if (root.form && root.armed && action === "cancel") Opencode.answerForm(root.form, null);
+            else if (root.form && root.armed && action === "submit" && questions.answer)
+                Opencode.answerForm(root.form, questions.answer, questions.sentPaths());
             else if (action === "clear" && root.revert && root.session) Opencode.clearRevert(root.session.sessionID);
         }
 
@@ -232,18 +309,19 @@ PanelSurface {
 
     Item {
         id: head
-        x: 12
-        y: 11
-        width: parent.width - 24
+        x: 17
+        y: 13
+        width: parent.width - 34
         height: Theme.font.roles.label.lineHeight
 
         StyledText {
             anchors.left: parent.left
             anchors.right: count.left
-            anchors.rightMargin: 8
+            anchors.rightMargin: 12
             role: "label"
             caps: true
-            text: root.permission ? "Permission needed" : root.form ? "Question" : "Revert staged"
+            textFormat: Text.PlainText
+            text: root.permission ? "Permission needed" : root.form ? (questions.review ? "Review" : "Question") : "Revert staged"
             color: PanelTheme.warning
             tooltipWhenTruncated: false
         }
@@ -251,21 +329,22 @@ PanelSurface {
         StyledText {
             id: count
             anchors.right: parent.right
-            visible: root.queued > 1
-            role: "label"
+            visible: text !== ""
+            role: "caption"
             textFormat: Text.PlainText
-            text: "1 of " + root.queued
-            color: Colors.inkDim
+            text: questions.paged ? questions.review ? "Review" : (questions.page + 1) + " of " + questions.pages.length
+                : root.queued > 1 ? "1 of " + root.queued : ""
+            color: Colors.inkDimmer
             tooltipWhenTruncated: false
         }
     }
 
     Flickable {
         id: body
-        x: 12
-        y: head.y + head.height + 6
-        width: parent.width - 24
-        height: Math.max(0, Math.min(rows.height, 320, root.maxHeight - root.fixedHeight))
+        x: root.questionnaire ? 1 : 17
+        y: head.y + head.height + (root.questionnaire ? 4 : 8)
+        width: parent.width - 2 * x
+        height: Math.min(rows.height, root.bodyLimit)
         contentWidth: width
         contentHeight: rows.height
         clip: true
@@ -273,11 +352,15 @@ PanelSurface {
         flickableDirection: Flickable.VerticalFlick
 
         onContentYChanged: root.noteEnd()
-        onHeightChanged: root.recheckEnd()
-        onContentHeightChanged: root.recheckEnd()
+        onHeightChanged: root.follow()
+        onContentHeightChanged: root.follow()
         onWidthChanged: root.recheckEnd()
 
         Keys.onPressed: event => {
+            if (root.questionnaire && questions.scrollKey(event.key)) {
+                event.accepted = true;
+                return;
+            }
             const page = Math.max(root.stepSize, body.height - root.stepSize);
             if (questions.paged && (event.key === Qt.Key_Left || event.key === Qt.Key_Right)) {
                 questions.move(event.key === Qt.Key_Left ? -1 : 1);
@@ -285,7 +368,7 @@ PanelSurface {
                 return;
             }
             if (root.form && questions.supported && [Qt.Key_Tab,Qt.Key_Backtab,Qt.Key_Up,Qt.Key_Down].includes(event.key)) {
-                const focused = questions.stops().find(item => item.activeFocus) || body;
+                const focused = questions.stops().find(item => item.activeFocus || item.focusedIndex?.() >= 0) || body;
                 root.step(focused, event.key === Qt.Key_Tab || event.key === Qt.Key_Down ? 1 : -1);
                 event.accepted = true;
                 return;
@@ -323,7 +406,7 @@ PanelSurface {
 
         Column {
             id: rows
-            width: body.width - 8
+            width: body.width - (root.questionnaire ? 0 : 8)
             spacing: 4
 
             StyledText {
@@ -410,15 +493,19 @@ PanelSurface {
 
             QuestionFields {
                 id: questions
+                heightLimit: root.bodyLimit
                 onMoved: {
                     body.contentY = 0;
-                    const items = stops();
-                    (items.find(item => item.selected) || items[0] || body).forceActiveFocus();
+                    const items = review ? [] : stops().filter(item => !item.go);
+                    const to = items.find(item => item.selected) || items[0] || body;
+                    (to.input ?? to).forceActiveFocus();
                 }
-                onReveal: item => {
-                    const y = item.mapToItem(body,0,0).y;
-                    if (y < 0) root.scroll(y);
-                    else if (y + item.height > body.height) root.scroll(y + item.height - body.height);
+                onReveal: item => root.show(item)
+                onLeave: (from, delta) => root.step(from, delta)
+                onAccepted: {
+                    if (paged && !review) move(1);
+                    else if (submit.visible && submit.available) submit.clicked();
+                    else if (submit.visible) submit.rejected();
                 }
                 width: parent.width
                 form: root.form
@@ -446,18 +533,25 @@ PanelSurface {
     Rectangle {
         anchors.fill: body
         anchors.margins: -3
-        visible: body.activeFocus
+        visible: body.activeFocus && !root.questionnaire
         radius: Theme.ui.radius.sm
         color: "transparent"
         border.width: Theme.ui.mainBarHairWidth
         border.color: Colors.lineOn
     }
 
+    PanelFileDrop {
+        objectName: "formDrop"
+        anchors.fill: body
+        enabled: !!root.form && questions.enabled && !!questions.holder && !questions.reading
+        onFiles: urls => questions.attach(urls)
+    }
+
     Column {
         id: foot
-        x: 12
-        y: body.y + body.height + 8
-        width: parent.width - 24
+        x: 17
+        y: body.y + body.height + 10
+        width: parent.width - 34
         spacing: 6
 
         StyledText {
@@ -470,8 +564,9 @@ PanelSurface {
             elide: Text.ElideRight
         }
 
-        Row {
-            spacing: 8
+        Flow {
+            width: parent.width
+            spacing: 6
 
             CardButton {
                 id: once
@@ -499,6 +594,25 @@ PanelSurface {
                 onTriggered: questions.move(-1)
             }
 
+            Item {
+                visible: !!root.form
+                width: {
+                    const gap = parent.spacing;
+                    const last = next.visible ? next : submit.visible ? submit : null;
+                    return Math.max(0,parent.width - (back.visible ? back.width + gap : 0)
+                        - other.width - gap - (last ? last.width + gap : 0));
+                }
+                height: 1
+            }
+
+            CardButton {
+                id: other
+                objectName: "cancelForm"
+                intent: !root.form ? "clear" : questions.supported ? "cancel" : "stop"
+                visible: !!(root.form || (root.revert && !root.revert.reviewFiles))
+                usable: visible && root.armed && (!root.form || questions.enabled) && !(root.revert && root.session && Opencode.acting[root.session.sessionID])
+            }
+
             CardButton {
                 id: next
                 objectName: "nextForm"
@@ -514,16 +628,9 @@ PanelSurface {
                 objectName: "submitForm"
                 intent: "submit"
                 visible: !!root.form && questions.supported && (!questions.paged || questions.review)
-                usable: visible && root.armed && !!questions.answer && questions.enabled
+                usable: visible && root.armed && !!questions.answer && questions.enabled && !questions.reading && !questions.saveFailed
             }
 
-            CardButton {
-                id: other
-                objectName: "cancelForm"
-                intent: !root.form ? "clear" : questions.supported ? "cancel" : "stop"
-                visible: !!(root.form || (root.revert && !root.revert.reviewFiles))
-                usable: visible && root.armed && (!root.form || questions.enabled) && !(root.revert && root.session && Opencode.acting[root.session.sessionID])
-            }
         }
     }
 }

@@ -10,11 +10,10 @@ Rectangle {
     readonly property var defaults: PanelTheme.actions[intent]
     property int theme: defaults?.role ?? PanelTheme.Default
     property int layoutPreset: PanelTheme.Plain
-    property string text: (armed && defaults?.armedLabel) || defaults?.label || ""
+    property string text: defaults?.label || ""
     property string icon: defaults?.icon ?? ""
     property string targetKey: ""
     property bool selected: false
-    property bool armed: false
     property bool loading: false
     property bool usable: true
     readonly property bool outlined: layoutPreset === PanelTheme.Caption || layoutPreset === PanelTheme.Composer
@@ -27,21 +26,24 @@ Rectangle {
     readonly property bool available: enabled && usable && !loading
     activeFocusOnTab: available || activeFocus
     readonly property bool hovered: area.containsMouse && available
+    readonly property bool pressing: area.pressed
+    readonly property bool pointerDown: available && area.pressed && area.containsMouse && !!pressedFor
     readonly property bool down: available && ((area.pressed && area.containsMouse && !!pressedFor) || keyDown !== 0)
     readonly property string visualState: !enabled || !usable ? "disabled" : loading ? "loading"
-        : armed ? "armed" : down ? "pressed" : selected ? "selected" : hovered ? "hovered" : "normal"
+        : down ? "pressed" : selected ? "selected" : hovered ? "hovered" : "normal"
     readonly property color ink: {
         switch (visualState) {
         case "disabled":
         case "loading": return layoutPreset === PanelTheme.Pager ? Colors.inkDimmer : PanelTheme.muted;
-        case "normal":
-        case "armed": return accent;
+        case "normal": return accent;
         default: return theme === PanelTheme.Default ? Colors.fgSurface : accent;
         }
     }
     property string pressedFor: ""
     property int keyDown: 0
     property string keyFor: ""
+    property bool keyed: false
+    property bool assisted: false
 
     signal clicked()
     signal triggered(string action)
@@ -52,7 +54,6 @@ Rectangle {
         switch (visualState) {
         case "disabled":
         case "loading": return surface;
-        case "armed": return theme === PanelTheme.Alert ? Colors.criticalChipFill : Qt.alpha(accent, 0.14);
         case "pressed":
         case "selected": return selectedSurface;
         case "hovered": return Colors.well;
@@ -61,7 +62,6 @@ Rectangle {
     }
     border.width: Theme.ui.mainBarHairWidth + (activeFocus ? 1 : 0)
     border.color: {
-        if (visualState === "armed") return accent;
         if (activeFocus) return Colors.inkDim;
         if (!available) return outlined ? Colors.hair : "transparent";
         if (layoutPreset === PanelTheme.Composer) return hovered ? PanelTheme.primary : Colors.hair;
@@ -70,11 +70,15 @@ Rectangle {
     }
     Accessible.role: Accessible.Button
     Accessible.name: text || intent
-    Accessible.onPressAction: if (available && visible) clicked()
+    Accessible.onPressAction: {
+        if (!available || !visible) return;
+        assisted = true;
+        clicked();
+        assisted = false;
+    }
 
     onClicked: if (available && visible) triggered(intent)
     onIntentChanged: resetPress()
-    onArmedChanged: resetPress()
     onTargetKeyChanged: resetPress()
     onAvailableChanged: if (!available) resetPress()
     onVisibleChanged: if (!visible) resetPress()
@@ -102,7 +106,9 @@ Rectangle {
     Keys.onReleased: event => {
         if (event.isAutoRepeat || keyDown !== event.key) return;
         keyDown = 0;
+        keyed = true;
         release(keyFor);
+        keyed = false;
         event.accepted = true;
     }
 

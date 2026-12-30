@@ -31,6 +31,7 @@ Singleton {
     readonly property bool anyBusy: sessions.some(s => P.isBusy(s.status))
     readonly property bool attention: sessions.some(s => !!(s.permission || s.form))
     property bool detached: false
+    property bool dockPinned: true
     property var models: []
     property var recentDirs: []
     property var history: []
@@ -41,6 +42,7 @@ Singleton {
     signal composeText(string text, string sessionID)
     signal editsReleased()
     signal replyFailed(string requestID)
+    signal formReplyFailed(string id)
 
     readonly property var acting: actions.acting
     readonly property bool canCompact: _canCompact(activeSession)
@@ -78,12 +80,21 @@ Singleton {
     property string _reasoningPart: ""
     readonly property bool reasoning: online && !!_reasoningPart && P.isBusy(activeSession?.status)
         && !activeSession.permission && !activeSession.form
-    on_ActiveKeyChanged: _reasoningPart = ""
+    property string _compactAsked: ""
+    property int _compactRequest: 0
+    readonly property bool compacting: online && !!activeSession && !activeSession.permission && !activeSession.form
+        && (activeSession.status === "compacting" || ((activeSession.status === "idle" || activeSession.status === "thinking")
+            && !!_compactAsked && _compactAsked === activeSession.sessionID))
+    onOnlineChanged: if (!online) _compactAsked = ""
+    on_ActiveKeyChanged: {
+        _reasoningPart = "";
+        _compactAsked = "";
+    }
     readonly property int waitingCount: _deferred.length
     readonly property var queuedMessages: activeSession?.messages.filter(row => row.inbox) || []
     readonly property int queuedCount: queuedMessages.length
     readonly property var waitingMessages: _deferred.filter(item => item.key === _activeKey)
-        .map(item => ({ text: item.text, fileTags: P.fileTags(item.files) }))
+        .map(item => ({ localID: item.localID, text: item.text, fileTags: P.fileTags(item.files) }))
     readonly property bool recoveryFailed: !!_recovery?.failed
     readonly property bool canRetryHistory: recoveryFailed || (!_recovery && !!activeSession?.refreshFailed && !!_idle[activeSession.sessionID])
     property var _promptTurns: ({})
@@ -105,10 +116,12 @@ Singleton {
     Component.onCompleted: _loadState()
     onEvent: ev => _onEvent(ev)
     onPanelVisibleChanged: {
-        if (panelVisible)
+        if (panelVisible) {
             _persist();
-        else
+        } else {
             exporter.cancel();
+            _compactAsked = "";
+        }
     }
 
     function init(): void {}
@@ -333,10 +346,13 @@ Singleton {
     }
 
     function _infoFields(info: var, session: var): var {
-        if (typeof info.parentID === "string" && info.parentID)
-            pending.noteParent(info.id, info.parentID, info);
+        const parent = P.isSessionID(info.parentID) && info.parentID !== info.id ? info.parentID : "";
+        if (parent) {
+            pending.noteParent(info.id, parent, info);
+            pending.resolveOwner(parent, null);
+        }
         return {
-            parentID: P.isSessionID(info.parentID) && info.parentID !== info.id ? info.parentID : session.parentID || "",
+            parentID: parent || session.parentID || "",
             title: typeof info.title === "string" ? info.title : session.title,
             model: P.formatModelRef(info.model) || session.model,
             cost: typeof info.cost === "number" ? info.cost : session.cost
@@ -349,6 +365,7 @@ Singleton {
         if (!list.length)
             list.push(_draft(_defaultDir(), ""));
         detached = state.detached;
+        dockPinned = state.pinned;
         const first = list[Math.min(state.active, list.length - 1)];
         first.lastViewed = ++_viewSeq;
         sessions = list;
@@ -361,7 +378,7 @@ Singleton {
     function _persist(): void {
         if (!_stateLoaded)
             return;
-        _desiredState = P.serializeState(sessions, activeIndex, detached);
+        _desiredState = P.serializeState(sessions, activeIndex, detached, dockPinned);
         _writeState();
     }
 
@@ -544,6 +561,8 @@ Singleton {
                 delete batch[id];
                 if (!Object.keys(batch).length)
                     after();
+                if (entry.resume)
+                    entry.resume();
             };
         });
         if (!tabs.length)
@@ -633,7 +652,7 @@ Singleton {
         if (!tab?.sessionID)
             return;
         const attempt = { key: tab.key, id: tab.sessionID, generation: link.generation,
-            inbox: new Map(), cancelled: new Set(), changes: new Map() };
+            inbox: new Map(), cancelled: new Set(), changes: new Map(), reports: new Map(), seen: new Map(tab.reports), inert: new Set() };
         _recovery = attempt;
         attempt.cancel = Api.read(link, Api.inbox(attempt.id), (ok, rows) => {
             if (_recovery !== attempt || !online || attempt.generation !== link.generation)
@@ -641,9 +660,10 @@ Singleton {
             attempt.inboxReady = true;
             const users = ok ? P.pendingUsers(rows, attempt.id, attempt.cancelled) : null;
             attempt.inboxFailed = !users;
-            if (users)
+            if (users) {
                 attempt.inbox = users;
-            else if (ok)
+                P.pendingReports(rows, attempt);
+            } else if (ok)
                 attempt.incompatible = true;
             if (attempt.publish)
                 attempt.publish();
@@ -679,7 +699,7 @@ Singleton {
             return;
         }
         _deferred = _deferred.slice(1);
-        if (!_submit(item.text, true, item.skills, item.files)) {
+        if (!_submit(item.text, true, item.skills, item.files, item.localID)) {
             _deferred = [item].concat(_deferred);
             _restoreDeferred();
         }
@@ -819,6 +839,25 @@ Singleton {
                 if (page && attempt.settle) {
                     _loadMessages(sessionID);
                     return;
+                }
+                if (page && !attempt.resolved) {
+                    attempt.resolved = true;
+                    const missing = P.unresolvedDeliveries(tab, page, attempt);
+                    let left = missing.length;
+                    for (const inboxID of missing) {
+                        Api.read(link, Api.sessionPath(sessionID, "/message/" + inboxID), (ok, data) => {
+                            if (_recovery !== attempt || attempt.generation !== link.generation)
+                                return;
+                            if (ok)
+                                P.resolveDelivery(attempt, inboxID, data);
+                            if (!--left && attempt.publish)
+                                attempt.publish();
+                        });
+                    }
+                    if (left) {
+                        attempt.publish = () => publish(page, gap);
+                        return;
+                    }
                 }
             }
             if (page?.unfinished && !earlier && !raw && !attempt && idle && idle === _idle[sessionID]) {
@@ -1507,13 +1546,21 @@ Singleton {
                 actions.recheckStage(id);
             return;
         }
+        if (P.repeatedCompletion(s, ev))
+            return;
         const oldStage = ev.type === "session.revert.staged" && actions.confirmedRemoval(id, ev.data.revert?.messageID);
         const now = Date.now();
         const viewed = panelVisible && index === activeIndex;
-        if (viewed && _reasoningPart && (ended || ev.type === "session.execution.started"
+        if (_compactAsked === id && (ended || ev.type.startsWith("session.compaction.")))
+            _compactAsked = "";
+        if (viewed && ev.type === "session.compaction.failed" && ev.data.reason === "manual"
+                && !["aborted", "compaction.interrupted"].includes(ev.data.error?.type))
+            toast("Failed to compact");
+        if (viewed && ev.type === "session.reasoning.started")
+            _reasoningPart = P.textPartID(ev.data);
+        else if (viewed && _reasoningPart && (ended || ev.type === "session.execution.started"
                 || ev.type.startsWith("session.text.") || ev.type.startsWith("session.tool.")
-                || ev.type.startsWith("session.compaction.") || ev.type === "session.step.failed"
-                || (ev.type === "session.reasoning.started" && P.textPartID(ev.data) !== _reasoningPart)))
+                || ev.type.startsWith("session.compaction.") || ev.type === "session.step.failed"))
             _reasoningPart = "";
         const missing = viewed && ended && _displayDeliveries ? _missingDeliveries(s) : null;
         const fullAction = _messageLoads[id]?.action && s.earlier === "";
@@ -1730,6 +1777,11 @@ Singleton {
         _persist();
     }
 
+    function setDockPinned(on: bool): void {
+        dockPinned = on;
+        _persist();
+    }
+
     function newSession(directory: string): void {
         if (!panelVisible)
             return;
@@ -1748,6 +1800,15 @@ Singleton {
         return Api.read(link, Api.runningJobs(id), (ok, data) => done(ok && Array.isArray(data) ? data : null));
     }
 
+    function refreshActive(): void {
+        if (online && !_syncing)
+            pending.observe();
+    }
+
+    function placed(sessionID: string): bool {
+        return pending.ownerIndex(sessionID) >= 0 || pending.isStranger(sessionID);
+    }
+
     function noteJob(job: var): void {
         if (job.kind === "subagent" && P.isSessionID(job.childSessionID) && P.isSessionID(job.sessionID)
                 && !pending._parents[job.childSessionID])
@@ -1760,10 +1821,21 @@ Singleton {
         if (!online)
             return;
         const listed = _indexOf(sessionID);
+        const back = fromKey && activeSession?.parentID && P.rootSession(activeSession.parentID, parents) === sessionID;
+        const resume = () => {
+            if (fromKey === _activeKey && activeSession?.parentID)
+                openSession(P.rootSession(activeSession.parentID, parents), fromKey);
+        };
+        if (back && listed >= 0 && _metadata[sessionID]) {
+            _metadata[sessionID].resume = resume;
+            return;
+        }
         if (listed >= 0) {
             activate(listed);
             return;
         }
+        if (back && pending.waitForParent(sessionID, resume))
+            return;
         const opening = _openingSessions[sessionID] = {};
         Api.read(link, Api.sessionPath(sessionID), (ok, data) => {
             if (_openingSessions[sessionID] !== opening)
@@ -1827,7 +1899,7 @@ Singleton {
         const label = P.sessionLabel(s);
         if (!id) {
             _removeAt(index, true);
-            toast("Closed “" + label + "”");
+            toast("Cleared “" + label + "”");
             return;
         }
         _deleting[key] = true;
@@ -1839,7 +1911,7 @@ Singleton {
                 return;
             if (ok || status === 404 || status === 400) {
                 _removeByID(id, true);
-                toast("Closed and deleted “" + label + "”");
+                toast("Cleared and deleted “" + label + "”");
             } else {
                 toast("Could not close the session");
             }
@@ -1854,15 +1926,19 @@ Singleton {
         });
     }
 
-    function readFiles(urls: var, done: var): bool {
-        return clipboard.readFiles(urls, done);
+    function readFiles(urls: var, done: var, save = false): bool {
+        return clipboard.readFiles(urls, done, save);
+    }
+
+    function discardFiles(paths: var): void {
+        clipboard.discard(paths);
     }
 
     function send(text: string, skills = [], files = []): bool {
         return _submit(text, false, skills, files);
     }
 
-    function _submit(text: string, deferred: bool, skills = [], files = []): bool {
+    function _submit(text: string, deferred: bool, skills = [], files = [], localID = ""): bool {
         if (!online)
             return false;
         const body = text.trim();
@@ -1878,7 +1954,7 @@ Singleton {
                 toast("Retry loading the conversation before sending.");
                 return false;
             }
-            _deferred = _deferred.concat({ key: s.key, id: s.sessionID, text: body, skills, files });
+            _deferred = _deferred.concat({ key: s.key, id: s.sessionID, localID: "local:" + (++_promptSeq), text: body, skills, files });
             return true;
         }
         if (!s.sessionID && !s.model && Preferences.opencodeDefaultModel && _modelLoad) {
@@ -1887,7 +1963,7 @@ Singleton {
             return false;
         }
         const key = s.key;
-        const queued = _queue(activeIndex, body, files);
+        const queued = _queue(activeIndex, body, files, localID);
         const local = queued.local, started = queued.started;
         if (s.sessionID) {
             _touch(s.sessionID);
@@ -1997,14 +2073,14 @@ Singleton {
         }, canSend, accept);
     }
 
-    function _queue(index: int, body: string, files = []): var {
+    function _queue(index: int, body: string, files = [], localID = ""): var {
         const viewed = panelVisible && index === activeIndex;
         const s = viewed ? P.invalidateTextGenerations(sessions[index]) : sessions[index];
-        const local = "local:" + (++_promptSeq);
+        const local = localID || "local:" + (++_promptSeq);
         const started = !P.isBusy(s.status);
         const base = started ? _consumePrevious(s) : s;
         const next = P.beginPrompt(base, local, viewed, started ? body : undefined);
-        const row = { id: local, role: "user", text: body, streaming: false, inbox: true };
+        const row = { id: local, localID: local, role: "user", text: body, streaming: false, inbox: true };
         if (files.length) {
             row.attachments = files.length;
             row.fileTags = P.fileTags(files);
@@ -2357,8 +2433,14 @@ Singleton {
         if (!_canCompact(s))
             return;
         const id = s.sessionID, view = _viewSeq, mark = _touched[id], generation = link.generation;
+        const request = ++_compactRequest;
+        _compactAsked = id;
+        compactWait.restart();
         actions.compact(id, () => generation === link.generation && view === _viewSeq && mark === _touched[id]
-            && activeSession?.key === s.key && activeSession.sessionID === id && _canCompact(activeSession));
+            && activeSession?.key === s.key && activeSession.sessionID === id && _canCompact(activeSession), () => {
+            if (_compactRequest === request && _compactAsked === id)
+                _compactAsked = "";
+        });
     }
 
     function exportSession(): void {
@@ -2369,20 +2451,36 @@ Singleton {
 
     property var sendingForms: ({})
 
-    function answerForm(form: var, answer: var): void {
+    property var _formFiles: Object.create(null)
+
+    function releaseFormFiles(paths: var): void {
+        discardFiles(paths.filter(path => !_formFiles[path]));
+        for (const path of paths)
+            if (_formFiles[path] === "sent") _formFiles[path] = "left";
+    }
+
+    function answerForm(form: var, answer: var, owned = []): void {
         const s = activeSession;
         if (!online || !form?.id || !form.sessionID || s?.permission || s?.form?.id !== form.id
                 || s.form.sessionID !== form.sessionID || sendingForms[form.id])
             return;
         sendingForms = Object.assign({}, sendingForms, { [form.id]: true });
-        Api.answerForm(root, form, answer, ok => {
+        const sent = owned.filter(path => !_formFiles[path]);
+        for (const path of sent) _formFiles[path] = "sent";
+        Api.answerForm(root, form, answer, (ok, data, status) => {
+            if (!ok && status >= 400) {
+                discardFiles(sent.filter(path => _formFiles[path] === "left"));
+                for (const path of sent) delete _formFiles[path];
+            } else for (const path of sent) _formFiles[path] = "kept";
             const left = Object.assign({}, sendingForms);
             delete left[form.id];
             sendingForms = left;
             const current = sessions[P.indexOfKey(sessions, s.key)]?.form;
             if (current?.id !== form.id || current.sessionID !== form.sessionID) return;
-            if (!ok) toast("Could not submit the question response. Check your answers and retry.");
-            else pending.refresh(true);
+            if (!ok) {
+                toast("Could not submit the question response. Check your answers and retry.");
+                formReplyFailed(form.id);
+            } else pending.refresh(true);
         });
     }
 
@@ -2572,6 +2670,13 @@ Singleton {
                     root._finishCreation(creation, null);
             }
         }
+    }
+
+    Timer {
+        id: compactWait
+        interval: P.ACTION_MS
+        running: !!root._compactAsked
+        onTriggered: root._compactAsked = ""
     }
 
     IpcHandler {

@@ -187,7 +187,7 @@ Scope {
         });
     }
 
-    function compact(id: string, current: var): void {
+    function compact(id: string, current: var, dropped: var): void {
         const read = { started: Date.now() };
         _checking[id] = read;
         _checkingChanged();
@@ -196,33 +196,42 @@ Scope {
             return age >= 0 && age < P.ACTION_MS && current();
         };
         Api.read(link, Api.active, (ok, running, status) => {
-            if (_checking[id] !== read)
+            if (_checking[id] !== read) {
+                dropped();
                 return;
+            }
             delete _checking[id];
             if (!fresh()) {
                 _checkingChanged();
+                dropped();
                 return;
             }
             if (!ok || status !== 200 || id in running) {
                 _checkingChanged();
+                dropped();
                 told("Could not confirm that the session is idle. Compact was cancelled.");
                 return;
             }
             check(id, (valid, info, code) => {
                 if (!valid || code !== 200 || !P.validActivity(info, id) || info.time.busy > (info.time.idle || 0)) {
+                    dropped();
                     if (activeID === id)
                         told("Could not verify the session for Compact. Check the conversation before trying again.");
                     return;
                 }
                 if (info.revert == null && fresh())
-                    _postCompact(id);
+                    _postCompact(id, dropped);
+                else
+                    dropped();
             });
         });
     }
 
-    function _postCompact(id: string): void {
+    function _postCompact(id: string, dropped: var): void {
         const write = _outstanding[id] = { step: "compact" };
         Api.compact(link, id, (ok, data, status, cursor, dispatched) => {
+            if (!ok)
+                dropped();
             if (_outstanding[id] !== write || write.lost)
                 return;
             if (dispatched !== false && (!status || status >= 500))

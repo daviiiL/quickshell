@@ -36,7 +36,9 @@ Singleton {
         readonly property int expressiveDefaultSpatial: 500
         readonly property int expressiveEffects: 200
         readonly property int dismissPopup: 400
+        readonly property int revealPopup: 140
         readonly property int promote: 240
+        readonly property int holdConfirm: 2000
     }
 
     component ThemeAnimation: QtObject {

@@ -507,7 +507,7 @@ Item {
                 cursorVisible: false
                 onActiveFocusChanged: if (!activeFocus) deselect()
                 Keys.onPressed: event => {
-                    if (edit.selectionStart < edit.selectionEnd && event.matches(StandardKey.Copy)) {
+                    if (Actions.isSelectionCopy(event, edit)) {
                         const source = row.block.text.replace(/\r\n?/g, "\n");
                         Opencode.copy(source.slice(edit.selectionStart, edit.selectionEnd), ok => {
                             if (!ok) Opencode.toast("Could not copy");

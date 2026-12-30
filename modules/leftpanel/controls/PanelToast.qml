@@ -13,6 +13,8 @@ PanelSurface {
     onHostVisibleChanged: if (!hostVisible) hideTimer.stop()
 
     visible: hideTimer.running
+
+    PanelReveal { target: root }
     implicitHeight: label.implicitHeight + 18
 
     Connections {

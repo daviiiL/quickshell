@@ -1,36 +1,3 @@
-const ARM_MS = 3000;
-const GUARD_MS = 400;
-
-function disarmed() {
-    return { key: 0, index: -1, at: 0, fire: 0 };
-}
-
-function unfired(state) {
-    return state.fire ? { key: state.key, index: state.index, at: state.at, fire: 0 } : state;
-}
-
-function armNext(state, event) {
-    const now = unfired(state);
-    switch (event.type) {
-    case "click": {
-        if (!event.activeKey) return disarmed();
-        const age = event.t - now.at;
-        if (now.key !== event.activeKey || age >= ARM_MS)
-            return { key: event.activeKey, index: event.activeIndex, at: event.t, fire: 0 };
-        if (age < GUARD_MS) return now;
-        return { key: 0, index: -1, at: 0, fire: now.key };
-    }
-    case "active":
-    case "hidden":
-        return now.key ? disarmed() : now;
-    case "entries":
-        return now.key && event.keys.indexOf(now.key) !== now.index ? disarmed() : now;
-    case "tick":
-        return now.key && event.t - now.at >= ARM_MS ? disarmed() : now;
-    }
-    return now;
-}
-
 function railOrder(groups, sessions) {
     const out = [];
     groups.forEach(function (g) {
@@ -61,4 +28,4 @@ function planSync(currentKeys, wantKeys) {
 }
 
 if (typeof module !== "undefined")
-    module.exports = { ARM_MS, GUARD_MS, disarmed, armNext, railOrder, planSync };
+    module.exports = { railOrder, planSync };

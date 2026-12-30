@@ -31,6 +31,7 @@ Scope {
 
     function activity(id: string, running: bool): void {
         if (_status) _status.changes.set(id,running);
+        if (_peek) _peek.set(id,running);
         if (running !== runningIDs.includes(id))
             runningIDs = running ? runningIDs.concat([id]) : runningIDs.filter(key => key !== id);
     }
@@ -41,6 +42,7 @@ Scope {
     property double _statusOrder: 0
     property bool _reconcileDue: false
     property var _status: null
+    property var _peek: null
     property var _reads: []
     property var _collisions: []
     property int _reviewSeq: 0
@@ -56,9 +58,8 @@ Scope {
         const previous = sessions[ownerIndex(child)]?.key;
         const known = _parents[child];
         const changed = known && known !== parent;
-        _parents[child] = parent;
+        if (known !== parent) _setParent(child, parent);
         if (info) _about(child,info);
-        if (known !== parent) _parentsChanged();
         delete _strangers[child];
         const current = sessions[ownerIndex(child)];
         const moved = changed && previous !== current?.key;
@@ -73,6 +74,12 @@ Scope {
             else
                 waiting.forEach(id => _discover(id, []));
         }
+    }
+
+    function _setParent(child: string, parent: string): void {
+        const next = Object.assign({}, _parents);
+        next[child] = parent;
+        _parents = next;
     }
 
     function forget(sessionID: string): void {
@@ -458,6 +465,7 @@ Scope {
 
     function cancel(): void {
         runningIDs = [];
+        _peek = null;
         _gen++;
         _stopStatus();
         _retire(() => true);
@@ -499,6 +507,8 @@ Scope {
                 done(false, null, 0);
             else
                 done(ok, data, status);
+            if (read.afterLookup)
+                read.afterLookup();
         };
         read.cancel = Api.read(link, path, read.finish);
         if (!readWait.running)
@@ -529,6 +539,14 @@ Scope {
         _discover(id, []);
     }
 
+    function waitForParent(id: string, resume: var): bool {
+        const read = _reads.find(r => r.lookup === id);
+        if (!read)
+            return false;
+        read.afterLookup = resume;
+        return true;
+    }
+
     function _waitingIn(id: string): var {
         return _unresolved.size ? _branch(id).filter(origin => _unresolved.has(origin)) : [];
     }
@@ -556,15 +574,14 @@ Scope {
             if (!waiting.length)
                 return;
             const parent = ok && data?.id === id && typeof data.parentID === "string" ? data.parentID : "";
-            if (!parent) {
+            if (!P.isSessionID(parent) || P.rootSession(parent, _parents, id) === id) {
                 if (ok || status === 404)
                     _markStrangers(_branch(id));
                 return;
             }
             if (ownerIndex(id) >= 0)
                 return;
-            _parents[id] = parent;
-            _parentsChanged();
+            _setParent(id, parent);
             _about(id, data);
             if (ownerIndex(parent) >= 0)
                 _listBranch(id);
@@ -612,7 +629,8 @@ Scope {
         if (_status || retryStatus.running)
             return;
         _gen++;
-        _retire(read => read.kind);
+        _peek = null;
+        _retire(read => read.kind || read.peek);
         _collisions = [];
         const attempt = _status = { due: _reconcileDue, forgotten: new Set(), changes:new Map() };
         _reconcileDue = false;
@@ -652,6 +670,28 @@ Scope {
                 running.forEach(id => _discover(id, []));
             }
         });
+    }
+
+    function observe(): void {
+        if (!shown || _status || retryStatus.running)
+            return;
+        _retire(read => read.peek);
+        const changes = _peek = new Map();
+        _read(Api.active, (ok, data) => {
+            if (_peek !== changes)
+                return;
+            _peek = null;
+            if (!ok)
+                return;
+            const ids = Object.keys(data);
+            const live = new Set(ids.filter(id => data[id].type === "running"));
+            for (const [id,busy] of changes) {
+                if (busy) live.add(id);
+                else live.delete(id);
+            }
+            runningIDs = Array.from(live);
+            ids.filter(id => changes.get(id) !== false).forEach(id => _discover(id, []));
+        }).peek = true;
     }
 
     function _list(id: string, kinds: var, batch: var): void {

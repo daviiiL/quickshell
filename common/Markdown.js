@@ -229,6 +229,11 @@ function columnDocuments(block) {
         heights[c.row] = Math.max(heights[c.row] || 1, lines.length);
     }
     if (!rows.length) return columns;
+    const align = cells(trimEnd(block.text).split("\n", 2)[1]).map(mark => {
+        const right = mark.endsWith(":");
+        if (mark.startsWith(":")) return right ? "center" : "left";
+        return right ? "right" : "";
+    });
     const breaks = [];
     for (let i = 1, line = 0; i < heights.length - 1; ++i)
         breaks.push(line += heights[i]);
@@ -242,7 +247,7 @@ function columnDocuments(block) {
             }
             const text = lines.join("\n");
             if (lines.length > MAX_LINES || text.length > MAX_BLOCK_CHARS) return [];
-            columns.push({ row: group, col: col, cell: true, lines: lines, text: text, refs: block.refs });
+            columns.push({ row: group, col: col, cell: true, align: align[col], lines: lines, text: text, refs: block.refs });
         }
     }
     return columns;
@@ -1489,11 +1494,12 @@ function render(prose, style, options) {
 
 function renderColumn(block, style) {
     const ctx = context(style || {}, block, block.text.length, true);
-    const key = JSON.stringify([ctx.link, ctx.codeBg, ctx.mono, ctx.lineHeight]);
+    const weight = block.row ? 0 : +style?.body?.headerWeight || 0;
+    const key = JSON.stringify([ctx.link, ctx.codeBg, ctx.mono, ctx.lineHeight, weight]);
     const before = block.memo && block.memo.key === key ? block.memo : null;
     if (before && before.refs === block.refs && (!before.emphasis ||
             (before.strong === ctx.strong && before.linkStrong === ctx.linkStrong))) return before.out;
-    const head = '<p style="margin:0px;line-height:' + ctx.lineHeight + 'px">';
+    const head = '<p style="margin:0px;line-height:' + ctx.lineHeight + "px" + (weight ? ";font-weight:" + weight : "") + '">';
     const memo = { key: key, style: style, refs: block.refs, lines: [], missing: [], overflow: false,
         strong: ctx.strong, linkStrong: ctx.linkStrong };
     ctx.strong = "<span>";

@@ -1,4 +1,10 @@
 .pragma library
+.import QtQuick 2.15 as Quick
+
+function isSelectionCopy(event, edit) {
+    return edit.selectionStart < edit.selectionEnd && (event.matches(Quick.StandardKey.Copy)
+        || (event.key === Qt.Key_C && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)));
+}
 
 function forwardTyping(event, receiver) {
     const code = event.text.length ? event.text.charCodeAt(0) : 0;

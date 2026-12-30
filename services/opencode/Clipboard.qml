@@ -15,11 +15,20 @@ Scope {
     property int _run: 0
     property bool _ok: false
     property var reader: null
+    property bool _saving: false
+    property bool _cancelled: false
 
-    function readFiles(urls: var, done: var): bool {
-        if (!shown || reader || paste.running) return false;
+    function discard(paths: var): void {
+        if (paths.length)
+            Quickshell.execDetached(["python3", "-I", Quickshell.shellPath("scripts/opencode-attachments.py"), "--discard"].concat(paths));
+    }
+
+    function readFiles(urls: var, done: var, save = false): bool {
+        if (!shown || reader || _saving || paste.running) return false;
         reader = done;
-        paste.command = ["timeout", "8", "python3", "-I", Quickshell.shellPath("scripts/opencode-attachments.py")].concat(urls);
+        _saving = save;
+        _cancelled = false;
+        paste.command = ["timeout", "8", "python3", "-I", Quickshell.shellPath("scripts/opencode-attachments.py")].concat(save ? ["--save"] : [], urls);
         paste.running = true;
         return true;
     }
@@ -28,12 +37,17 @@ Scope {
         id: paste
         stdout: StdioCollector {
             onStreamFinished: {
-                const done = root.reader;
+                const done = root.reader, cancelled = root._cancelled;
                 root.reader = null;
+                root._cancelled = false;
+                root._saving = false;
                 let result;
                 try { result = JSON.parse(text); }
                 catch (e) { result = {error:"Could not read the attachment"}; }
-                if (done) done(result);
+                if (cancelled) {
+                    const owned = Array.isArray(result?.files) ? result.files.filter(f => f?.owned && typeof f.uri === "string") : [];
+                    root.discard(owned.map(f => decodeURIComponent(f.uri.replace(/^file:\/\//, ""))));
+                } else if (done) done(result);
             }
         }
     }
@@ -42,7 +56,8 @@ Scope {
         if (!shown) {
             if (reader) reader({});
             reader = null;
-            paste.running = false;
+            if (_saving) _cancelled = true;
+            else paste.running = false;
             _queued = [];
             _done = null;
         }
