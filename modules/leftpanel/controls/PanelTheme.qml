@@ -50,7 +50,7 @@ QtObject {
         reject: { label: "Reject" },
         clear: { label: "Clear" },
         retry: { label: "Retry" },
-        resendQueued: { label: "Resend", role: PanelTheme.Primary },
+        resendQueued: { icon: "refresh", label: "Retry", role: PanelTheme.Primary },
         retryHistory: { label: "Retry history" },
         copy: { icon: "content_copy", label: "Copy" }
     })

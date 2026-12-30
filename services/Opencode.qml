@@ -325,7 +325,7 @@ Singleton {
     }
 
     function _live(sessionID: string, info: var): var {
-        const s = Object.assign(P.newSession(_directoryOf(info), ""), { key: ++_keySeq, sessionID: sessionID, status: "idle" });
+        const s = Object.assign(P.newSession(_directoryOf(info), ""), { key: ++_keySeq, sessionID: sessionID, status: "idle", restoring: !info });
         return info ? P.observeActivity(Object.assign(s, _infoFields(info, s), { revert: P.revertOf(info) }), info.time) : s;
     }
 
@@ -610,7 +610,7 @@ Singleton {
                     delete fields[name];
             if (entry.mark === _touched[id])
                 entry.activity[id] = true;
-            _put(i, Object.assign({}, current, fields));
+            _put(i, Object.assign({}, current, fields, { restoring: false }));
             entry.finish();
         });
     }
@@ -2423,6 +2423,7 @@ Singleton {
             return;
         }
         const id = s.sessionID, attempt = { id };
+        const expected = new Set(queuedMessages.map(row => row.id));
         _resend = attempt;
         resendWatch.restart();
         const current = () => _resend === attempt && resending && canResendQueued;
@@ -2435,16 +2436,19 @@ Singleton {
         Api.read(link, Api.inbox(id), (ok, rows) => {
             if (!current())
                 return;
-            if (!ok || !Array.isArray(rows)) {
+            const users = ok && P.pendingUsers(rows, id, new Set());
+            if (!users) {
                 settle(false, null, 0);
                 return;
             }
-            const users = rows.filter(row => row.type === "user");
-            const held = users.filter(row => row.delivery === "queue");
-            if (!users.length) {
+            if (users.size !== expected.size || queuedCount !== expected.size
+                    || queuedMessages.some(row => !expected.has(row.id) || !users.has(row.id))) {
                 _beginRecovery(activeSession);
                 _loadMessages(id);
-            } else if (held.length)
+                return;
+            }
+            const held = Array.from(users.values()).filter(row => row.delivery === "queue");
+            if (held.length)
                 held.forEach(row => Api.steer(root, id, row.id, settle));
             else
                 Api.resumeInbox(root, id, settle);

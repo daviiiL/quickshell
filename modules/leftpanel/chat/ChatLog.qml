@@ -471,12 +471,14 @@ ListView {
                 }
             }
 
-            PanelLabelButton {
+            PanelRow {
                 objectName: "resendQueued"
+                layoutPreset: PanelTheme.Menu
+                width: Math.min(queue.width, naturalWidth)
                 visible: root.pendingRows.length > 0 && Opencode.canResendQueued
                 x: Math.min(queue.width, PanelTheme.readingInset(queue.width) + PanelTheme.proseWidth) - width
                 intent: "resendQueued"
-                text: Opencode.queuedCount > 1 ? "Resend all" : "Resend"
+                text: loading ? "Retrying…" : Opencode.queuedCount > 1 ? "Retry all" : defaults.label
                 targetKey: String(root.sessionKey)
                 loading: Opencode.resending
                 onTriggered: Opencode.resendQueued()

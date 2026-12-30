@@ -60,7 +60,7 @@ Rectangle {
         if (!shown)
             return;
         const open = new Set(Opencode.sessions.map(s => s.sessionID));
-        const list = Opencode.sessions.filter(s => !s.parentID || !open.has(P.rootSession(s.sessionID,Opencode.parents)));
+        const list = Opencode.sessions.filter(s => !s.restoring && (!s.parentID || !open.has(P.rootSession(s.sessionID,Opencode.parents))));
         const groups = P.groupSessions(list, Opencode.home);
         const labels = {};
         groups.forEach(g => labels["d:" + g.directory] = g.label);
@@ -171,10 +171,23 @@ Rectangle {
         }
     }
 
+    StyledText {
+        id: loading
+        objectName: "loadingSessions"
+        anchors.left: parent.left
+        anchors.leftMargin: 16
+        anchors.top: parent.top
+        anchors.topMargin: 12
+        visible: Opencode.sessions.some(s => s.restoring)
+        role: "caption"
+        color: Colors.inkDim
+        text: "Loading sessions…"
+    }
+
     ListView {
         id: list
         anchors {
-            top: parent.top
+            top: loading.visible ? loading.bottom : parent.top
             left: parent.left
             right: edge.left
             bottom: actions.top
@@ -335,7 +348,7 @@ Rectangle {
             right: edge.left
             bottom: parent.bottom
         }
-        implicitHeight: Math.max(Math.ceil(parent.height / 3), upper.height + lower.height + 18 + Theme.ui.mainBarHairWidth)
+        implicitHeight: Math.max(Math.ceil(parent.height / (GlobalStates.isLaptop ? 2 : 3)), upper.height + lower.height + 18 + Theme.ui.mainBarHairWidth)
         height: Math.max(0, Math.min(implicitHeight, parent.height - 84))
 
         Rectangle {
