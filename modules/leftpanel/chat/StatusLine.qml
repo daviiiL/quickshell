@@ -50,10 +50,51 @@ Item {
 
     readonly property color meterColor: context.level === "hot" ? PanelTheme.alert : context.level === "warn" ? PanelTheme.warning : Colors.inkDim
 
-    implicitHeight: Math.max(28, Theme.font.roles.caption.lineHeight + 10)
+    readonly property int rowHeight: Math.max(28, Theme.font.roles.caption.lineHeight + 10)
+    implicitHeight: rowHeight + (sendCheck.visible ? rowHeight : 0)
+
+    RowLayout {
+        id: sendCheck
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: root.rowHeight
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
+        visible: Opencode.canCheckSend && root.session?.key === Opencode.activeSession?.key
+
+        PanelLabelButton {
+            objectName: "checkSendBlock"
+            intent: "checkSendBlock"
+            text: "Check conversation"
+            visible: !Opencode.canClearSend
+            layoutPreset: PanelTheme.Pager
+            theme: PanelTheme.Primary
+            onTriggered: Opencode.checkSendBlock()
+        }
+
+        StyledText {
+            Layout.fillWidth: true
+            role: "caption"
+            color: PanelTheme.warning
+            text: Opencode.canClearSend ? "Resending may create a duplicate." : "Send unconfirmed"
+            elide: Text.ElideRight
+        }
+
+        PanelLabelButton {
+            objectName: "clearSendBlock"
+            intent: "clearSendBlock"
+            text: "Clear send block"
+            visible: Opencode.canClearSend
+            layoutPreset: PanelTheme.Pager
+            theme: PanelTheme.Primary
+            onTriggered: Opencode.clearSendBlock()
+        }
+    }
 
     RowLayout {
         anchors.fill: parent
+        anchors.topMargin: sendCheck.visible ? root.rowHeight : 0
         anchors.leftMargin: 14
         anchors.rightMargin: 14
         anchors.bottomMargin: 4

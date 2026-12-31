@@ -112,10 +112,91 @@ Singleton {
     property var _earlierDemand: null
     property var _reload: ({})
     property var _sending: ({})
+    property var _checkedSend: null
+    readonly property bool canCheckSend: _canCheckSend(activeSession)
+    readonly property bool canClearSend: canCheckSend && !!_checkedSend && _checkedSend === _sending[activeSession.sessionID]
     property var _recovery: null
     property var _deferred: []
     property string _livePart: ""
     property string _reasoningPart: ""
+    readonly property var _reasoningStreams: new Map()
+    function _closeReasoning(id: string): void {
+        const stream = _reasoningStreams.get(id);
+        if (stream) {
+            stream.part = "";
+            stream.text = "";
+        }
+        if (id === activeSession?.sessionID) _reasoningPart = "";
+        if (_recovery?.id === id) _recovery.reasoningClosed = true;
+    }
+    function _reasoningEvent(ev: var): void {
+        const data = ev.data;
+        const id = data?.sessionID;
+        if (!online || !id) return;
+        const stream = _reasoningStreams.get(id);
+        const part = P.textPartID(data);
+        if (!part || !P.isServerID(data.assistantMessageID)) return;
+        if (ev.type === "session.reasoning.ended" && _recovery?.id === id)
+            _recovery.reasoningEnds.set(part, { text:typeof data.text === "string" ? data.text : undefined, created:ev.created ?? Date.now() });
+        if (stream?.part !== part) return;
+        if (ev.type === "session.reasoning.ended") {
+            const text = typeof data.text === "string" ? data.text : stream.text;
+            _closeReasoning(id);
+            const s = _tab(id);
+            if (!s || actions.wasRemoved(id, stream.assistant)) return;
+            const row = P.thought(stream.assistant, data.ordinal, text, stream.created, ev.created ?? Date.now(),
+                s.messages[P.beforeShells(s.messages, true) - 1]);
+            const thoughts = s.thoughts || [];
+            if (row && !thoughts.some(t => t.id === row.id)) {
+                row.live = true;
+                _patch(id, { thoughts:thoughts.concat(row), thoughtFinished:true });
+            } else _patch(id, { thoughtFinished:true });
+            return;
+        }
+        if (id !== activeSession?.sessionID || activeSession.status !== "thinking"
+                || typeof data.delta !== "string" || !data.delta || actions.wasRemoved(id, data.assistantMessageID)) return;
+        _reasoningPart = part;
+        stream.text = (stream.text + data.delta).slice(-8192).replace(/^[\uDC00-\uDFFF]/, "");
+        reasoningFlush.append(data.delta);
+    }
+    function _snapshotReasoning(id: string, data: var): var {
+        const message = data.find(m => m?.type !== "shell");
+        if (message?.type !== "assistant" || !P.isServerID(message.id) || !Array.isArray(message.content)
+                || message.time?.completed !== undefined || actions.wasRemoved(id, message.id)) return null;
+        const parts = message.content.filter(p => p?.type === "reasoning");
+        if (!parts.length) return null;
+        const last = parts[parts.length - 1];
+        const open = last === message.content[message.content.length - 1] && Number.isFinite(message.time?.created)
+            && Number.isFinite(last.time?.created) && last.time.completed === undefined;
+        return { assistant:message.id, count:parts.length, part:open ? message.id + ":" + (parts.length - 1) : "",
+            created:last.time?.created, text:open && typeof last.text === "string" ? last.text : "" };
+    }
+    readonly property string reasoningText: reasoning ? reasoningFlush.display : ""
+    on_ReasoningPartChanged: {
+        reasoningFlush.stop();
+        reasoningFlush.buffer = "";
+        reasoningFlush.partial = "";
+        reasoningFlush.display = "";
+    }
+    Timer {
+        id: reasoningFlush
+        property string buffer: ""
+        property string partial: ""
+        property string display: ""
+        interval: 64
+        onTriggered: display = buffer.trim()
+        function append(delta: string): void {
+            const marker = "[REDACTED]";
+            const chunk = partial + delta;
+            const start = chunk.lastIndexOf("[");
+            partial = start >= 0 && chunk.length - start < marker.length && marker.startsWith(chunk.slice(start))
+                ? chunk.slice(start) : "";
+            const clean = chunk.slice(0, chunk.length - partial.length).replace(/\[REDACTED\]/g, "");
+            if (!clean) return;
+            buffer = (buffer + clean).slice(-8192).replace(/^[\uDC00-\uDFFF]/, "");
+            if (!running) reasoningFlush.start();
+        }
+    }
     readonly property bool reasoning: online && !!_reasoningPart && P.isBusy(activeSession?.status)
         && !activeSession.permission && !activeSession.form
     property string _compactAsked: ""
@@ -126,10 +207,12 @@ Singleton {
     property var _deleteRequest: null
     readonly property string deletionFormID: _deleteRequest?.form || ""
     onOnlineChanged: if (!online) {
+        _reasoningPart = "";
         _compactAsked = "";
         _deleteRequest = null;
     }
     on_ActiveKeyChanged: {
+        _invalidateSendCheck();
         _deleteRequest = null;
         _reasoningPart = "";
         _compactAsked = "";
@@ -183,6 +266,7 @@ Singleton {
             _persist();
         } else {
             exporter.cancel();
+            _invalidateSendCheck();
             _compactAsked = "";
         }
     }
@@ -233,6 +317,7 @@ Singleton {
             root._pendingAsides.clear();
             root._asides = root._asides.map(item => item.pending
                 ? Object.assign({}, item, {pending:false, error:"Side question interrupted"}) : item);
+            root._reasoningStreams.clear();
             root._reasoningPart = "";
             root._abandonRecovery();
             actions.invalidate();
@@ -254,16 +339,7 @@ Singleton {
         }
         onEvent: ev => {
             if (ev.type === "session.reasoning.delta" || ev.type === "session.reasoning.ended") {
-                const data = ev.data;
-                if (!root.online || !data?.sessionID || data.sessionID !== root.activeSession?.sessionID) return;
-                const part = P.textPartID(data);
-                if (!part) return;
-                if (ev.type === "session.reasoning.ended") {
-                    if (root._reasoningPart === part) root._reasoningPart = "";
-                } else if (typeof data.delta === "string" && data.delta && root._reasoningPart !== part
-                        && P.isBusy(root.activeSession.status) && !actions.wasRemoved(data.sessionID, data.assistantMessageID)) {
-                    root._reasoningPart = part;
-                }
+                root._reasoningEvent(ev);
                 return;
             }
             root.event(ev);
@@ -369,7 +445,15 @@ Singleton {
         return i >= 0;
     }
 
+    function _invalidateSendCheck(id = ""): void {
+        if (_recovery?.checkSend && (!id || _recovery.id === id))
+            _recovery.checkSend = null;
+        if (_checkedSend && (!id || _checkedSend === _sending[id]))
+            _checkedSend = null;
+    }
+
     function _touch(sessionID: string): void {
+        _invalidateSendCheck(sessionID);
         _touched[sessionID] = (_touched[sessionID] || 0) + 1;
         _retireResult(sessionID);
     }
@@ -617,6 +701,7 @@ Singleton {
     }
 
     function _loadState(): void {
+        _reasoningStreams.clear();
         _pendingTabs = {};
         _missingTabs.clear();
         _migrationHidden.clear();
@@ -757,6 +842,7 @@ Singleton {
         }
         for (const tab of removed) {
             const id = tab.sessionID;
+            _reasoningStreams.delete(id);
             _asides = _asides.filter(item => item.key !== tab.key);
             actions.forget(id);
             _cancelMessages(id);
@@ -1020,6 +1106,7 @@ Singleton {
     }
 
     function _abandonRecovery(): void {
+        _checkedSend = null;
         const attempt = _recovery;
         _recovery = null;
         _restoreUnconfirmed(attempt);
@@ -1029,12 +1116,12 @@ Singleton {
         _restoreDeferred();
     }
 
-    function _beginRecovery(tab: var): void {
+    function _beginRecovery(tab: var, checkSend = null): void {
         _abandonRecovery();
         if (!tab?.sessionID)
             return;
-        const attempt = { key: tab.key, id: tab.sessionID, generation: link.generation,
-            inbox: new Map(), cancelled: new Set(), changes: new Map(), reports: new Map(), seen: new Map(tab.reports), inert: new Set() };
+        const attempt = { key: tab.key, id: tab.sessionID, generation: link.generation, checkSend,
+            reasoningEnds: new Map(), inbox: new Map(), cancelled: new Set(), changes: new Map(), reports: new Map(), seen: new Map(tab.reports), inert: new Set() };
         _recovery = attempt;
         attempt.cancel = Api.read(link, Api.inbox(attempt.id), (ok, rows) => {
             if (_recovery !== attempt || !online || attempt.generation !== link.generation)
@@ -1059,6 +1146,37 @@ Singleton {
         _loadMessages(activeSession.sessionID);
     }
 
+    function _canCheckSend(s: var): bool {
+        const group = _sending[s?.sessionID];
+        return !!group?.uncertain && !group.waiting && group.key === s.key && _owns(s.sessionID, s.key)
+            && group.items.some(item => item.state === "lost" || item.state === "uncertain")
+            && !group.items.some(item => item.state === "pending")
+            && panelVisible && online && !_syncing && !_recovery && !_deferred.length && !resending
+            && !acting[s.sessionID] && !_deleting[s.key] && !_messageLoads[s.sessionID];
+    }
+
+    function checkSendBlock(): void {
+        const s = activeSession;
+        if (!_canCheckSend(s))
+            return;
+        _beginRecovery(s, _sending[s.sessionID]);
+        _loadMessages(s.sessionID);
+    }
+
+    function clearSendBlock(): void {
+        const s = activeSession;
+        if (!_canCheckSend(s) || _checkedSend !== _sending[s.sessionID])
+            return;
+        const id = s.sessionID;
+        if (_checkedSend.items.some(item => item.turn === _promptTurns[id])) {
+            delete _promptTurns[id];
+            _promptTurnsChanged();
+        }
+        _checkedSend = null;
+        delete _sending[id];
+        _sendingChanged();
+    }
+
     function _releaseRecovery(attempt: var, ok: bool): void {
         if (_recovery !== attempt)
             return;
@@ -1069,6 +1187,9 @@ Singleton {
             return;
         }
         _recovery = null;
+        if (attempt.checkSend && attempt.generation === link.generation && attempt.checkSend === _sending[attempt.id]
+                && activeSession?.key === attempt.key && _canCheckSend(activeSession))
+            _checkedSend = attempt.checkSend;
         _drainDeferred();
     }
 
@@ -1159,6 +1280,8 @@ Singleton {
             return;
         if (!online || !tab || (earlier && earlier !== tab.earlier) || (background && !action && !previous?.action))
             return;
+        if (_checkedSend && _checkedSend === _sending[sessionID])
+            _checkedSend = null;
         _cancelMessages(sessionID, true);
         const gen = link.generation;
         const proof = actions.beginHistory(sessionID);
@@ -1226,6 +1349,8 @@ Singleton {
                     attempt.resolved = true;
                     const missing = P.unresolvedDeliveries(tab, page, attempt);
                     let left = missing.length;
+                    if (left)
+                        attempt.checkSend = null;
                     for (const inboxID of missing) {
                         Api.read(link, Api.sessionPath(sessionID, "/message/" + inboxID), (ok, data) => {
                             if (_recovery !== attempt || attempt.generation !== link.generation)
@@ -1284,8 +1409,10 @@ Singleton {
                 _put(i, failed);
                 toast(error);
             } else if (earlier) {
-                _put(i, P.prependPage(s, page, before, page.evidence ? page.tailStarter : null,
-                    actions.textParts(sessionID), receipts));
+                const joined = P.prependPage(s, page, before, page.evidence ? page.tailStarter : null,
+                    actions.textParts(sessionID), receipts);
+                joined.thoughts = P.thoughtHistory(joined, page, true, tab.thoughts);
+                _put(i, joined);
             } else if (attempt) {
                 const recovered = P.recoverTranscript(s, page, attempt);
                 recovered.unseen = false;
@@ -1294,6 +1421,25 @@ Singleton {
                 if (part && recovered.messages.some(row =>
                         row.id === part.id && row.streaming && row.text === part.text))
                     _livePart = part.id;
+                const stream = load.reasoning;
+                const completion = stream && attempt.reasoningEnds.get(stream.part);
+                if (completion) {
+                    const row = P.thought(stream.assistant, stream.count - 1, completion.text ?? stream.text,
+                        stream.created, completion.created, page.messages[P.beforeShells(page.messages) - 1]);
+                    if (row) page.thoughts = (page.thoughts || []).concat(row);
+                    stream.part = "";
+                    stream.text = "";
+                    recovered.thoughtFinished = true;
+                }
+                if (stream && !attempt.reasoningClosed && !_reasoningStreams.has(sessionID)
+                        && P.isBusy(recovered.status) && recovered.status !== "compacting") {
+                    if (stream.part) {
+                        recovered.status = "thinking";
+                        delete recovered.thoughtFinished;
+                    }
+                    _reasoningStreams.set(sessionID, stream);
+                }
+                recovered.thoughts = P.thoughtHistory(recovered, page, false, tab.thoughts);
                 _put(i, recovered);
                 const group = _sending[sessionID];
                 if (group?.key === tab.key && group.uncertain) {
@@ -1313,10 +1459,12 @@ Singleton {
                     const prior = new Set(before);
                     placed = s.messages.some(m => m.role === "assistant" && !prior.has(m));
                 }
-                _put(i, P.refreshHistory(s, page, confirmedIdle && idle.inferredEnd ? dispatched : before, confirmedIdle, {
+                const refreshed = P.refreshHistory(s, page, confirmedIdle && idle.inferredEnd ? dispatched : before, confirmedIdle, {
                     live: load.live, replacement: !!load.beforeCut, parts: actions.textParts(sessionID), placed, receipts,
                     terminalRow: display && s.terminalRow, deliveries: idle?.deliveries
-                }));
+                });
+                refreshed.thoughts = P.thoughtHistory(refreshed, page, false, tab.thoughts);
+                _put(i, refreshed);
                 _resumeEarlier();
             }
             if (page?.evidence?.ambiguous)
@@ -1362,6 +1510,8 @@ Singleton {
                 page.earlier = "";
                 page.evidence = null;
             }
+            if (!earlier && _recovery?.key === tab.key && !page.cutRange)
+                load.reasoning = _snapshotReasoning(sessionID, data);
             publish(page);
         });
     }
@@ -1906,7 +2056,10 @@ Singleton {
             _updateDirectory(id, _directoryOf(ev.data), true);
             return;
         }
-        if (ev.type === "session.inbox.delivered" || ev.type === "session.inbox.cancelled") {
+        if (ev.type.startsWith("session.inbox."))
+            _invalidateSendCheck(id);
+        if (ev.type === "session.inbox.delivered" || ev.type === "session.inbox.cancelled"
+                || (ev.type === "session.inbox.enqueued" && ev.data.item?.type === "user" && ev.data.sessionID === id)) {
             const group = _sending[id];
             const item = group?.items.find(p => p.id === ev.data.inboxID && ["pending","lost","uncertain"].includes(p.state));
             if (item)
@@ -1972,12 +2125,21 @@ Singleton {
         if (viewed && ev.type === "session.compaction.failed" && ev.data.reason === "manual"
                 && !["aborted", "compaction.interrupted"].includes(ev.data.error?.type))
             toast("Failed to compact");
-        if (viewed && ev.type === "session.reasoning.started")
-            _reasoningPart = P.textPartID(ev.data);
-        else if (viewed && _reasoningPart && (ended || ev.type === "session.execution.started"
+        if (ev.type === "session.reasoning.started") {
+            const key = P.textPartID(ev.data);
+            if (key && P.isServerID(ev.data.assistantMessageID)) {
+                const stream = _reasoningStreams.get(id);
+                const assistant = ev.data.assistantMessageID;
+                const count = stream?.assistant === assistant ? stream.count : 0;
+                if (ev.data.ordinal !== count) return;
+                _reasoningStreams.set(id, { assistant, count:count + 1, part:key, created:ev.created ?? now, text:"" });
+                if (viewed) _reasoningPart = key;
+            }
+        } else if (ended || ev.type === "session.execution.started"
                 || ev.type.startsWith("session.text.") || ev.type.startsWith("session.tool.")
-                || ev.type.startsWith("session.compaction.") || ev.type === "session.step.failed"))
-            _reasoningPart = "";
+                || ev.type.startsWith("session.compaction.") || ev.type === "session.step.failed") {
+            _closeReasoning(id);
+        }
         const missing = viewed && ended && _displayDeliveries ? _missingDeliveries(s) : null;
         const fullAction = _messageLoads[id]?.action && s.earlier === "";
         const review = ev.type === "permission.asked" || ev.type === "permission.replied";
@@ -2072,6 +2234,7 @@ Singleton {
             next = P.markUnseen(s, next, false);
         }
         const started = ev.type === "session.execution.started";
+        if (started || ev.type === "session.reasoning.started") delete next.thoughtFinished;
         if (!viewed && next.unseen && next !== s && (!s.unseen || started || ended || text)
                 && next.unseenAfter !== (s.readIdle || 0))
             next = Object.assign({}, next, {unseenAfter:s.readIdle || 0});
@@ -2175,6 +2338,8 @@ Singleton {
         const viewed = s.key === _activeKey;
         const cut = P.isRawID(boundary) ? actions.applyCut(id, boundary, s, change.cut || load?.repair) : null;
         const shells = P.shellCut(s, cut, _recovery);
+        if (s.thoughts?.length)
+            shells.thoughts = cut ? s.thoughts.filter(t => !actions.wasRemoved(id, t.messageID)) : [];
         if (!viewed && (!action || s.earlier !== "")) {
             const pending = !s.rewound && s.earlier === "" && _waitingForPrompt(id) && cut?.messages.length === s.messages.length;
             _patch(id, Object.assign(shells, { rewound: pending ? boundary : true, earlier: undefined, confirmed: [], cutRange: null, walk: null }));
@@ -2832,6 +2997,7 @@ Singleton {
         if (_sending[id] !== group || (!late && item.state !== "pending"))
             return;
         const attempt = _recovery?.key === group.key && !recoveryFailed ? _recovery : null;
+        _invalidateSendCheck(id);
         if (attempt?.inbox.has(item.id) && (state === "lost" || state === "uncertain")) {
             state = "accepted";
             serverID = item.id;
@@ -2869,7 +3035,7 @@ Singleton {
             else if (!_syncing || _syncActivity || Object.keys(_metadata).length)
                 _checkSession(id);
         }
-        if (settled)
+        if (settled || group.uncertain)
             _sendingChanged();
         if (!current || sessions[i]?.key !== group.key)
             return;

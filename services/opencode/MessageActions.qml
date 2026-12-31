@@ -1332,7 +1332,9 @@ Scope {
         if (!evidence)
             return null;
         const include = m => evidence.fresh?.has(m.id) || (!wasRemoved(sessionID, m.id) && !evidence.learned[m.id] && !evidence.hidden?.has(m.id));
-        return { messages: P.fromHistory(all, include), earlier: "", evidence };
+        const page = {};
+        const messages = P.fromHistory(all, include, page);
+        return { messages, earlier: "", evidence, thoughts:page.thoughts, rawIDs:page.rawIDs };
     }
 
     function _matchesRepeatedAnswers(sessionID: string, data: var): bool {

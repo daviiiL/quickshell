@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls as Controls
 import "PanelState.js" as State
 import "PanelActions.js" as Actions
 import "controls"
@@ -33,7 +34,7 @@ FocusScope {
     property real now: Date.now()
     property string view: "chat"
     property bool effortOpen: false
-    readonly property bool popupOpen: effortOpen || menu.open || agents.open
+    readonly property bool popupOpen: effortOpen || menu.open || agents.open || hidePopup.visible
     readonly property bool chatActive: view === "chat" && !popupOpen
     readonly property var editOwner: ({ retired: false })
     readonly property bool acceptsEdits: Actions.canOfferEdit(activeFocus, visible && !!Window.window?.visible && Opencode.panelVisible, online, chatActive)
@@ -70,6 +71,7 @@ FocusScope {
         if (name === "model" && !sessionRail.canPickModel)
             return;
         const changed = root.view !== name;
+        hidePopup.close();
         menu.close();
         agents.open = false;
         root.effortOpen = false;
@@ -87,6 +89,10 @@ FocusScope {
     }
 
     function dismiss(): bool {
+        if (hidePopup.visible) {
+            hidePopup.close();
+            return true;
+        }
         if (agents.open) {
             agents.open = false;
             return true;
@@ -278,6 +284,10 @@ FocusScope {
             effortOpen: root.effortOpen
             blocked: root.popupOpen || prompt.shown
             onNewRequested: root.toggle("picker")
+            onHideRequested: path => {
+                hidePopup.path = path;
+                hidePopup.open();
+            }
             onModelRequested: root.toggle("model")
             onCanPickModelChanged: if (!canPickModel && root.view === "model") root.show("chat")
             onCanPickEffortChanged: if (!canPickEffort) root.effortOpen = false
@@ -617,6 +627,74 @@ FocusScope {
                 leftMargin: 14
                 rightMargin: 14
                 bottomMargin: 11
+            }
+        }
+    }
+
+    Controls.Popup {
+        id: hidePopup
+        objectName: "hideDirectoryPopup"
+        property string path: ""
+        anchors.centerIn: parent
+        width: Math.max(0, Math.min(390, root.width - 32))
+        padding: 18
+        modal: true
+        focus: true
+        closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutside
+        onOpened: cancelHide.forceActiveFocus()
+        background: PopupSurface { compact: true }
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Power.savingPower ? 0 : Theme.anim.durations.revealPopup }
+            NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Power.savingPower ? 0 : Theme.anim.durations.revealPopup; easing.type: Easing.OutCubic }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; to: 0; duration: Power.savingPower ? 0 : Theme.anim.durations.dismissPopup }
+            NumberAnimation { property: "scale"; to: 0.97; duration: Power.savingPower ? 0 : Theme.anim.durations.dismissPopup; easing.type: Easing.InCubic }
+        }
+        contentItem: Column {
+            spacing: 10
+            StyledText {
+                width: parent.width
+                role: "bodyStrong"
+                text: "Hide directory from this panel?"
+                wrapMode: Text.WordWrap
+                maximumLineCount: 3
+            }
+            StyledText {
+                width: parent.width
+                textFormat: Text.PlainText
+                text: P.shortDir(hidePopup.path, Opencode.home)
+                wrapMode: Text.WrapAnywhere
+                maximumLineCount: 3
+            }
+            StyledText {
+                width: parent.width
+                text: "Your sessions stay open. To show them again, click New and select this directory."
+                color: Colors.inkDim
+                wrapMode: Text.WordWrap
+                maximumLineCount: 2147483647
+            }
+            Row {
+                anchors.right: parent.right
+                spacing: 8
+                PanelLabelButton {
+                    id: cancelHide
+                    objectName: "cancelHide"
+                    intent: "cancel"
+                    onTriggered: hidePopup.close()
+                }
+                PanelLabelButton {
+                    objectName: "confirmHide"
+                    intent: "hideDirectory"
+                    text: "Hide"
+                    theme: PanelTheme.Primary
+                    targetKey: hidePopup.path
+                    usable: hidePopup.opened
+                    onTriggered: {
+                        hidePopup.close();
+                        Opencode.hideDirectory(hidePopup.path);
+                    }
+                }
             }
         }
     }

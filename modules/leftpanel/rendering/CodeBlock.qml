@@ -284,6 +284,13 @@ Rectangle {
         }
     }
 
+    MouseArea {
+        anchors.fill: flick
+        enabled: root.block.kind === "code" && flick.contentHeight > flick.height
+        acceptedButtons: Qt.NoButton
+        onWheel: event => event.accepted = !!(event.angleDelta.y || event.pixelDelta.y)
+    }
+
     Flickable {
         id: flick
         x: root.inset

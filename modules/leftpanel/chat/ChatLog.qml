@@ -26,13 +26,16 @@ ListView {
     property real sendOffset: 0
     property Item sendTarget: null
     property var expandedGroups: ({})
+    property var expandedThoughts: ({})
 
     readonly property var messages: visibleRows()
     function visibleRows(): var {
-        const rows = session?.messages || [];
+        const rows = P.withThoughts(session?.messages || [], session?.thoughts);
         const hidden = (row, i) => {
             if (row.inbox) return true;
-            const prev = rows[i - 1];
+            let prior = i - 1;
+            while (rows[prior]?.role === "thought") --prior;
+            const prev = rows[prior];
             if (!prev || row.streaming || prev.streaming || !row.text || prev.text !== row.text
                     || row.role !== "assistant" || prev.role !== "assistant") return false;
             const id = P.targetID(row.id);
@@ -136,6 +139,7 @@ ListView {
             streaming: !!m.streaming,
             appendGeneration: P.appendGeneration(root.session, m),
             author: m.model || "",
+            thoughtDuration: m.duration || "",
             toolName: m.tool?.summary || m.tool?.name || "",
             childID: m.tool?.childID || "",
             toolState: m.tool ? m.tool.state : ""
@@ -344,6 +348,7 @@ ListView {
     }
     onSessionKeyChanged: {
         expandedGroups = {};
+        expandedThoughts = {};
         resume();
         sync();
         const saved = positions.get(sessionKey);
@@ -394,24 +399,41 @@ ListView {
         color: Colors.inkDimmer
         tooltipWhenTruncated: false
     }
+    readonly property real thoughtHeightLimit: Math.min(240, height * 0.4)
+
     footer: Item {
         id: tail
         width: root.width - root.leftMargin - root.rightMargin
         height: queue.y + (root.pendingRows.length ? queue.implicitHeight : 0) + 16
         readonly property bool active: root.shown && !!Opencode.online
 
-        Row {
+        Item {
             id: thinking
-            visible: tail.active && (thinkingLabel.compacting || Opencode.reasoning || root.session?.status === "thinking") && !root.session.permission && !root.session.form
+            visible: tail.active && (thinkingLabel.compacting || Opencode.reasoning || (root.session?.status === "thinking" && !root.session.thoughtFinished)) && !root.session.permission && !root.session.form
             x: PanelTheme.readingInset(parent.width)
             y: root.count ? root.spacing : 0
-            height: 24
+            width: Math.max(0, tail.width - 2 * x)
+            height: liveBody.y + liveBody.height
+            readonly property bool available: visible && !thinkingLabel.compacting
+                && root.sessionKey === Opencode.activeSession?.key && !!Opencode.reasoningText
+            property bool expanded: false
+            onAvailableChanged: {
+                if (!available) {
+                    expanded = false;
+                    thinkingLabel.focus = false;
+                }
+                thinkingLabel.activeFocusOnTab = available;
+            }
+            function toggle(): void {
+                if (!available) return;
+                expanded = !expanded;
+            }
             transform: Translate { y: root.sendOffset }
 
             Row {
                 id: thinkingLabel
                 objectName: "thinkingTag"
-                anchors.verticalCenter: parent.verticalCenter
+                y: (24 - height) / 2
                 readonly property bool compacting: Opencode.compacting && root.sessionKey === Opencode.activeSession.key
                 readonly property string text: compacting ? "Compacting" : "Thinking"
                 readonly property bool animating: visible && !Power.savingPower
@@ -424,7 +446,14 @@ ListView {
                     repeat: true
                     onTriggered: thinkingLabel.highlight = (thinkingLabel.highlight + 1) % thinkingLabel.text.length
                 }
-                Accessible.role: Accessible.StaticText
+                Keys.enabled: thinking.available
+                Keys.onSpacePressed: thinking.toggle()
+                Keys.onReturnPressed: thinking.toggle()
+                Keys.onEnterPressed: thinking.toggle()
+                Accessible.role: thinking.available ? Accessible.Button : Accessible.StaticText
+                Accessible.onPressAction: thinking.toggle()
+                Accessible.expandable: thinking.available
+                Accessible.expanded: thinking.expanded
                 Accessible.name: text
                 Repeater {
                     model: thinkingLabel.text.length
@@ -439,6 +468,32 @@ ListView {
                             : lit ? Colors.fgSurface : Colors.inkDimmer
                     }
                 }
+            }
+            StyledText {
+                x: thinkingLabel.width + 5
+                height: 24
+                visible: thinking.available
+                text: "›"
+                Accessible.ignored: true
+                color: hit.containsMouse || thinkingLabel.activeFocus ? Colors.fgSurface : Colors.inkDimmer
+                rotation: liveBody.reveal * 90
+            }
+            MouseArea {
+                id: hit
+                enabled: thinking.available
+                width: thinkingLabel.width + 24
+                height: 24
+                hoverEnabled: true
+                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                onClicked: thinking.toggle()
+            }
+            ThoughtBody {
+                id: liveBody
+                heightLimit: root.thoughtHeightLimit
+                live: true
+                available: thinking.available
+                expanded: thinking.expanded
+                message: visible ? Opencode.reasoningText : ""
             }
         }
 
@@ -612,6 +667,7 @@ ListView {
         required property bool streaming
         required property string appendGeneration
         required property string author
+        required property string thoughtDuration
         required property string toolName
         required property string childID
         required property string toolState
@@ -625,10 +681,10 @@ ListView {
         transform: Translate { y: row.sending ? 0 : root.sendOffset }
 
         width: ListView.view.width - root.leftMargin - root.rightMargin
-        sourceComponent: role === "tool" || role === "group" || role === "report" ? chip : role === "note" ? note : bubble
+        sourceComponent: role === "thought" ? thought : role === "tool" || role === "group" || role === "report" ? chip : role === "note" ? note : bubble
 
         function openMenu(): bool {
-            if (!item || role === "note" || role === "group" || streaming || !mid)
+            if (!item || role === "note" || role === "group" || role === "thought" || streaming || !mid)
                 return false;
             root.menuRequested(item.frame, mid, true);
             return true;
@@ -652,6 +708,66 @@ ListView {
             height: frame ? frame.height : 0
             acceptedButtons: Qt.RightButton
             onPressed: root.menuRequested(frame, row.mid, false)
+        }
+
+        Component {
+            id: thought
+
+            Item {
+                id: block
+                implicitHeight: savedBody.y + savedBody.height
+                readonly property string key: root.sessionKey + ":" + row.mid
+                readonly property bool expanded: !!root.expandedThoughts[key]
+                function toggle(): void {
+                    glide.stop();
+                    if (!root.follow)
+                        root.pageAnchor = { mid:row.mid, index:row.index, offset:row.y - root.contentY };
+                    const next = Object.assign({}, root.expandedThoughts);
+                    if (expanded) delete next[key];
+                    else next[key] = true;
+                    root.expandedThoughts = next;
+                    root.settle();
+                }
+                StyledText {
+                    id: header
+                    objectName: "thoughtTag"
+                    text: "Thought · " + row.thoughtDuration
+                    height: 24
+                    color: press.containsMouse || activeFocus ? Colors.fgSurface : Colors.inkDimmer
+                    textFormat: Text.PlainText
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text
+                    Accessible.expandable: true
+                    Accessible.expanded: block.expanded
+                    Accessible.onPressAction: block.toggle()
+                    Keys.onSpacePressed: block.toggle()
+                    Keys.onReturnPressed: block.toggle()
+                    Keys.onEnterPressed: block.toggle()
+                    StyledText {
+                        x: header.width + 5
+                        height: 24
+                        text: "›"
+                        color: header.color
+                        rotation: savedBody.reveal * 90
+                        Accessible.ignored: true
+                    }
+                    MouseArea {
+                        id: press
+                        width: header.width + 24
+                        height: 24
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: block.toggle()
+                    }
+                }
+                ThoughtBody {
+                    id: savedBody
+                    heightLimit: root.thoughtHeightLimit
+                    expanded: block.expanded
+                    message: visible ? row.text : ""
+                }
+            }
         }
 
         Component {

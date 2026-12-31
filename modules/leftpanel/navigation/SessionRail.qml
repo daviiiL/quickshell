@@ -42,6 +42,7 @@ Rectangle {
     property var cycleKeys: null
 
     signal newRequested()
+    signal hideRequested(string path)
     signal modelRequested()
     signal effortRequested()
     signal closeRequested()
@@ -252,7 +253,7 @@ Rectangle {
                 height: 22
                 accent: Colors.inkDimmer
                 Accessible.name: text + ": " + heading.path
-                onTriggered: Opencode.hideDirectory(heading.path)
+                onTriggered: root.hideRequested(heading.path)
 
                 ToolTip {
                     id: hideTip

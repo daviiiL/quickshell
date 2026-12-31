@@ -567,9 +567,9 @@ function sameAssistant(row, id) {
     return !!owner && serverMessageID(row) === owner;
 }
 
-function beforeShells(rows) {
+function beforeShells(rows, skipInbox = false) {
     let end = rows.length;
-    while (end && rows[end - 1].role === "shell") --end;
+    while (end && (rows[end - 1].role === "shell" || (skipInbox && rows[end - 1].inbox))) --end;
     return end;
 }
 
@@ -2586,6 +2586,61 @@ function toolState(part) {
     return status === "completed" ? "done" : status === "error" ? "failed" : "running";
 }
 
+function thought(messageID, ordinal, text, start, end, previous) {
+    const body = typeof text === "string" ? text.replace(/\[REDACTED\]/g, "").trim() : "";
+    if (!body || !Number.isFinite(end)) return null;
+    const ms = Number.isFinite(start) ? Math.max(0, end - start) : 0;
+    const duration = ms < 1000 ? ms + "ms" : ms < 60000 ? Number((ms / 1000).toFixed(1)) + "s" : elapsedLabel(ms);
+    return { role:"thought", id:"thought:" + messageID + ":" + ordinal, messageID, text:body, duration,
+        after:previous ? transcriptKey(previous) : "" };
+}
+
+function thoughtHistory(session, page, earlier, dispatched) {
+    const received = page.thoughts || [];
+    const first = page.messages[0] || session.messages[0];
+    for (const t of received)
+        if (!t.after && !t.before && first)
+            t.before = transcriptKey(first);
+    if (!session.thoughts?.length) return received;
+    const ids = new Set(received.map(t => t.id));
+    const keys = new Set(session.messages.map(transcriptKey));
+    const retained = session.thoughts.filter(t => {
+        if (ids.has(t.id) || page.evidence?.hidden?.has(t.messageID)) return false;
+        if ((t.after && !keys.has(t.after)) || (t.before && !keys.has(t.before))) return false;
+        if (earlier || (t.live && !dispatched?.includes(t))) return true;
+        return !page.rawIDs?.has(t.messageID) && (page.earlier || (t.live && session.executing));
+    });
+    if (earlier && page.messages.length) {
+        const last = transcriptKey(page.messages[page.messages.length - 1]);
+        for (let i = 0; i < retained.length; ++i)
+            if (!retained[i].before && !retained[i].after)
+                retained[i] = Object.assign({}, retained[i], { after:last });
+    }
+    return earlier ? received.concat(retained) : retained.concat(received);
+}
+
+function withThoughts(rows, thoughts) {
+    if (!thoughts?.length) return rows;
+    const slots = new Map();
+    rows.forEach((row, i) => {
+        slots.set(transcriptKey(row), i);
+        if (row.localID) slots.set(row.localID, i);
+    });
+    const groups = new Map();
+    for (const t of thoughts) {
+        const at = t.before ? slots.get(t.before) : t.after ? slots.get(t.after) + 1 : 0;
+        if (!Number.isInteger(at)) continue;
+        if (!groups.has(at)) groups.set(at, []);
+        groups.get(at).push(t);
+    }
+    const result = [];
+    for (let i = 0; i <= rows.length; ++i) {
+        if (groups.has(i)) result.push(...groups.get(i));
+        if (i < rows.length) result.push(rows[i]);
+    }
+    return result;
+}
+
 function fromHistory(apiMessages, include, page) {
     const out = historyRows([]);
     if (!Array.isArray(apiMessages)) return out;
@@ -2635,9 +2690,21 @@ function fromHistory(apiMessages, include, page) {
             runningAutoID = msg.id;
         } else if (msg.type === "assistant" && Array.isArray(msg.content)) {
             const model = formatModelRef(msg.model);
-            let texts = 0;
+            let texts = 0, reasoning = 0;
+            const pending = [];
             msg.content.forEach(function (part) {
                 if (!isObject(part)) return;
+                if (part.type === "reasoning" && page && valid) {
+                    const ordinal = reasoning++;
+                    const row = thought(msg.id, ordinal, part.text, part.time?.created ?? msg.time?.created,
+                        part.time?.completed ?? msg.time?.completed, out[out.length - 1]);
+                    if (row) {
+                        if (!page.thoughts) page.thoughts = [];
+                        page.thoughts.push(row);
+                        pending.push(row);
+                    }
+                    return;
+                }
                 if (part.type === "text") {
                     const text = part.text;
                     const row = { id: msg.id + ":" + texts++, role: "assistant", text: typeof text === "string" ? text : "", streaming: false, model: model };
@@ -2651,7 +2718,12 @@ function fromHistory(apiMessages, include, page) {
                             summary: toolSummary(part.name || "", isObject(part.state) ? part.state.input : null),
                         }),
                     });
+                } else return;
+                for (const t of pending) {
+                    t.before = transcriptKey(out[out.length - 1]);
+                    t.after = "";
                 }
+                pending.length = 0;
             });
         }
     });
@@ -4013,6 +4085,8 @@ function prependHistory(local, earlier) {
 
 function forgetTranscript(session) {
     const next = Object.assign({}, session, { messages: [] });
+    delete next.thoughts;
+    delete next.thoughtFinished;
     delete next.interruptedInbox;
     delete next.terminalRow;
     delete next.terminalPrompt;
